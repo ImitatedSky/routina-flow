@@ -1,0 +1,402 @@
+package com.routina.app.engine
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.routina.app.data.AppSettings
+import com.routina.app.data.RoutineRepository
+import com.routina.app.model.Action
+import com.routina.app.model.MacroStroke
+import com.routina.app.model.Routine
+import com.routina.app.model.Trigger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.coroutines.resume
+import kotlin.math.abs
+
+/**
+ * 懸浮小白點＋錄製／重播觸控操作。
+ *
+ * 兩件事都放在無障礙服務裡：重播要 dispatchGesture（只有無障礙服務能送），
+ * 而 TYPE_ACCESSIBILITY_OVERLAY 視窗不必另外要「顯示在上層」權限、也不必掛前景服務，
+ * 服務開著小白點就在。
+ *
+ * 錄製的作法：蓋一層全螢幕透明視窗把手指軌跡記下來，每放開一指就讓視窗暫時不吃觸控、
+ * 把同一筆手勢送回去，底下的 App 才會真的反應——錄的同時照常操作手機。
+ */
+class MacroService : AccessibilityService() {
+
+    private lateinit var wm: WindowManager
+    private val handler = Handler(Looper.getMainLooper())
+
+    private var bubble: View? = null
+    private var bubbleParams: WindowManager.LayoutParams? = null
+    private var menu: View? = null
+    private var recorder: View? = null
+    private var replaying = false
+
+    override fun onServiceConnected() {
+        wm = getSystemService(WindowManager::class.java)
+        instance = this
+        refreshBubble()
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+
+    override fun onInterrupt() = Unit
+
+    override fun onDestroy() {
+        removeView(menu).also { menu = null }
+        removeView(recorder).also { recorder = null }
+        removeView(bubble).also { bubble = null }
+        instance = null
+        super.onDestroy()
+    }
+
+    // ---------- 小白點 ----------
+
+    /** 依設定顯示或收起小白點；錄製或重播中一律收起，免得擋到手勢 */
+    fun refreshBubble() {
+        val want = AppSettings.bubbleEnabled && recorder == null && !replaying
+        if (want && bubble == null) showBubble()
+        if (!want && bubble != null) {
+            removeView(bubble)
+            bubble = null
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun showBubble() {
+        val size = dp(BUBBLE_DP)
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val params = overlayParams(size, size).apply {
+            x = prefs.getInt(KEY_X, 0)
+            y = prefs.getInt(KEY_Y, resources.displayMetrics.heightPixels / 3)
+        }
+        val view = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.WHITE)
+                setStroke(dp(3), Color.argb(90, 0, 0, 0))
+            }
+            alpha = 0.85f
+            contentDescription = "Routina 小白點"
+        }
+
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        var downX = 0f
+        var downY = 0f
+        var startX = 0
+        var startY = 0
+        var dragging = false
+        view.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX; downY = e.rawY
+                    startX = params.x; startY = params.y
+                    dragging = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.rawX - downX
+                    val dy = e.rawY - downY
+                    if (!dragging && (abs(dx) > slop || abs(dy) > slop)) dragging = true
+                    if (dragging) {
+                        params.x = startX + dx.toInt()
+                        params.y = startY + dy.toInt()
+                        wm.updateViewLayout(view, params)
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (dragging) {
+                        // 放開就吸到最近的左右邊
+                        val width = resources.displayMetrics.widthPixels
+                        params.x = if (params.x + size / 2 < width / 2) 0 else width - size
+                        params.y = params.y.coerceAtLeast(0)
+                        wm.updateViewLayout(view, params)
+                        prefs.edit().putInt(KEY_X, params.x).putInt(KEY_Y, params.y).apply()
+                    } else {
+                        showMenu()
+                    }
+                }
+            }
+            true
+        }
+        if (addView(view, params)) {
+            bubble = view
+            bubbleParams = params
+        }
+    }
+
+    // ---------- 選單 ----------
+
+    private fun showMenu() {
+        if (menu != null) return
+        val routines = RoutineRepository.get(this).routines.value.filter { it.inBubble }
+
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        if (routines.isEmpty()) {
+            list.addView(menuText("在程序的 ⋯ 選單勾「放進小白點」，就會列在這裡", Color.GRAY, clickable = false))
+        }
+        routines.forEach { routine ->
+            list.addView(menuText(routine.name.ifBlank { "未命名" }, Color.BLACK) {
+                closeMenu()
+                RunFromOutside.run(this, routine.id)
+            })
+        }
+        list.addView(menuText("●  錄製操作", Color.rgb(0xD3, 0x2F, 0x2F)) {
+            closeMenu()
+            startRecording()
+        })
+
+        val card = ScrollView(this).apply {
+            background = GradientDrawable().apply {
+                setColor(Color.WHITE)
+                cornerRadius = dp(16).toFloat()
+            }
+            elevation = dp(8).toFloat()
+            addView(list)
+        }
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.argb(60, 0, 0, 0))
+            setOnClickListener { closeMenu() }
+            val maxHeight = resources.displayMetrics.heightPixels * 2 / 3
+            addView(card, FrameLayout.LayoutParams(dp(260), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+            card.post {
+                if (card.height > maxHeight) {
+                    card.layoutParams = (card.layoutParams as FrameLayout.LayoutParams).apply { height = maxHeight }
+                }
+            }
+        }
+        val params = overlayParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+        if (addView(root, params)) menu = root
+    }
+
+    private fun closeMenu() {
+        removeView(menu)
+        menu = null
+    }
+
+    private fun menuText(text: String, color: Int, clickable: Boolean = true, onClick: () -> Unit = {}) =
+        TextView(this).apply {
+            this.text = text
+            setTextColor(color)
+            textSize = if (clickable) 16f else 13f
+            setPadding(dp(20), dp(14), dp(20), dp(14))
+            if (clickable) setOnClickListener { onClick() }
+        }
+
+    // ---------- 錄製 ----------
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun startRecording() {
+        if (recorder != null) return
+        val strokes = mutableListOf<MacroStroke>()
+        val points = ArrayList<Float>()
+        var downAt = 0L
+        var lastUpAt = SystemClock.uptimeMillis()
+        val params = overlayParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+
+        val root = FrameLayout(this).apply { setBackgroundColor(Color.argb(28, 0xD3, 0x2F, 0x2F)) }
+        val stop = TextView(this).apply {
+            text = "■  停止錄製"
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            setPadding(dp(18), dp(10), dp(18), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(0xD3, 0x2F, 0x2F))
+                cornerRadius = dp(20).toFloat()
+            }
+            setOnClickListener { finishRecording(strokes) }
+        }
+        root.addView(
+            stop,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            ).apply { topMargin = dp(56) }
+        )
+
+        // 只錄第一根手指；其餘手指與被取消的手勢都不算
+        root.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downAt = e.eventTime
+                    points.clear()
+                    points += e.rawX; points += e.rawY
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    points += e.rawX; points += e.rawY
+                }
+                MotionEvent.ACTION_UP -> {
+                    val stroke = MacroStroke(
+                        // 第一筆的等待是「按下錄製到開始操作」，重播時不必照等
+                        delayMs = if (strokes.isEmpty()) FIRST_DELAY_MS else downAt - lastUpAt,
+                        durationMs = (e.eventTime - downAt).coerceAtLeast(1),
+                        points = points.toList()
+                    )
+                    strokes += stroke
+                    lastUpAt = e.eventTime
+                    passThrough(root, params, stroke)
+                }
+            }
+            true
+        }
+
+        if (addView(root, params)) {
+            recorder = root
+            refreshBubble()
+        }
+    }
+
+    /** 讓錄製層暫時不吃觸控，把剛錄的手勢送給底下的 App，送完再恢復 */
+    private fun passThrough(root: View, params: WindowManager.LayoutParams, stroke: MacroStroke) {
+        params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        runCatching { wm.updateViewLayout(root, params) }
+        val restore = {
+            if (recorder === root) {
+                params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+                runCatching { wm.updateViewLayout(root, params) }
+            }
+        }
+        // 視窗旗標是非同步生效的，稍等一下再送，手勢才不會又打回錄製層
+        handler.postDelayed({
+            val sent = runCatching {
+                dispatchGesture(buildGesture(stroke), object : GestureResultCallback() {
+                    override fun onCompleted(gestureDescription: GestureDescription?) = restore()
+                    override fun onCancelled(gestureDescription: GestureDescription?) = restore()
+                }, null)
+            }.getOrDefault(false)
+            if (!sent) restore()
+        }, PASS_THROUGH_DELAY_MS)
+    }
+
+    private fun finishRecording(strokes: List<MacroStroke>) {
+        removeView(recorder)
+        recorder = null
+        refreshBubble()
+        if (strokes.isEmpty()) {
+            Toast.makeText(this, "沒有錄到任何操作", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val name = "錄製操作 " + SimpleDateFormat("MM/dd HH:mm", Locale.TAIWAN).format(Date())
+        RoutineManager.save(
+            this,
+            Routine(
+                name = name,
+                trigger = Trigger.Manual,
+                actions = listOf(Action.ReplayGestures(strokes)),
+                inBubble = true
+            )
+        )
+        Toast.makeText(this, "已存成程序：$name", Toast.LENGTH_SHORT).show()
+    }
+
+    // ---------- 重播 ----------
+
+    /** 依序送出每一筆手勢；送不出或被系統取消就丟例外，由執行器記成失敗 */
+    suspend fun play(strokes: List<MacroStroke>) {
+        withContext(Dispatchers.Main) {
+            closeMenu()
+            replaying = true
+            refreshBubble()
+        }
+        try {
+            strokes.forEachIndexed { i, stroke ->
+                delay(stroke.delayMs.coerceAtLeast(0))
+                check(dispatch(stroke)) { "第 ${i + 1} 筆手勢被系統取消" }
+            }
+        } finally {
+            withContext(Dispatchers.Main) {
+                replaying = false
+                refreshBubble()
+            }
+        }
+    }
+
+    private suspend fun dispatch(stroke: MacroStroke): Boolean = suspendCancellableCoroutine { cont ->
+        val sent = dispatchGesture(buildGesture(stroke), object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                if (cont.isActive) cont.resume(true)
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                if (cont.isActive) cont.resume(false)
+            }
+        }, null)
+        if (!sent && cont.isActive) cont.resume(false)
+    }
+
+    // ---------- 共用 ----------
+
+    private fun overlayParams(width: Int, height: Int) = WindowManager.LayoutParams(
+        width,
+        height,
+        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+        PixelFormat.TRANSLUCENT
+    ).apply { gravity = Gravity.TOP or Gravity.START }
+
+    private fun addView(view: View, params: WindowManager.LayoutParams): Boolean =
+        runCatching { wm.addView(view, params) }.isSuccess
+
+    private fun removeView(view: View?) {
+        view?.let { runCatching { wm.removeView(it) } }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    companion object {
+        /** 服務連線中才有值；Compose 讀得到，設定頁會跟著開關狀態變 */
+        var instance by mutableStateOf<MacroService?>(null)
+            private set
+
+        private const val PREFS = "routina_bubble"
+        private const val KEY_X = "x"
+        private const val KEY_Y = "y"
+        private const val BUBBLE_DP = 44
+        private const val FIRST_DELAY_MS = 300L
+        private const val PASS_THROUGH_DELAY_MS = 40L
+
+        /** 錄到的軌跡 → 系統手勢。座標不可為負，時間不可超過系統上限 */
+        fun buildGesture(stroke: MacroStroke): GestureDescription {
+            val p = stroke.points.map { it.coerceAtLeast(0f) }
+            val path = Path().apply {
+                moveTo(p.getOrElse(0) { 0f }, p.getOrElse(1) { 0f })
+                for (i in 2 until p.size - 1 step 2) lineTo(p[i], p[i + 1])
+            }
+            val duration = stroke.durationMs.coerceIn(1, GestureDescription.getMaxGestureDuration())
+            return GestureDescription.Builder()
+                .addStroke(GestureDescription.StrokeDescription(path, 0, duration))
+                .build()
+        }
+    }
+}

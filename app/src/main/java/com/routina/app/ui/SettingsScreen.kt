@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,6 +53,7 @@ import com.routina.app.data.BackupSettings
 import com.routina.app.data.RoutineBackupIo
 import com.routina.app.data.RoutineRepository
 import com.routina.app.data.ThemeMode
+import com.routina.app.engine.MacroService
 import com.routina.app.engine.NfcDispatch
 import kotlinx.coroutines.launch
 
@@ -159,6 +161,39 @@ fun SettingsScreen(
                         "關掉之後執行照舊，只是不再跳提示；找不到程序等錯誤仍然會提示。",
                     checked = AppSettings.runToast,
                     onCheckedChange = { AppSettings.setRunToast(context, it) }
+                )
+            }
+
+            SettingsSection("小白點與錄製操作") {
+                if (MacroService.instance == null) {
+                    ActionRow(
+                        icon = Icons.Filled.TouchApp,
+                        title = "開啟無障礙服務",
+                        description = "小白點與重播操作都靠它。在清單裡找「Routina Flow 小白點與錄製操作」打開；" +
+                            "灰色點不了時，先到 App 資訊 → ⋮ →「允許受限制的設定」。",
+                        onClick = {
+                            context.startActivity(
+                                android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    )
+                    RowDivider()
+                }
+                SwitchRow(
+                    title = "顯示小白點",
+                    description = "點一下展開放進小白點的程序與「錄製操作」，拖曳可換位置。",
+                    checked = AppSettings.bubbleEnabled,
+                    onCheckedChange = {
+                        AppSettings.setBubbleEnabled(context, it)
+                        MacroService.instance?.refreshBubble()
+                    }
+                )
+                RowDivider()
+                InfoRow(
+                    title = "怎麼錄製？",
+                    body = "小白點 →「錄製操作」，照平常點、滑手機，按「停止錄製」就存成一支程序。" +
+                        "之後從小白點、桌面小工具或任何觸發重播。只錄單指；螢幕方向要和錄的時候一樣。"
                 )
             }
 

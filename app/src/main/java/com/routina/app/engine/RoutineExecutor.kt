@@ -551,6 +551,7 @@ object RoutineExecutor {
                 is Action.OpenApp -> doOpenApp(context, routine, index, resolved, canLaunchActivity)
                 is Action.RunHubApp ->
                     doRunHubApp(context, routine, index, resolved, canLaunchActivity)
+                is Action.ReplayGestures -> doReplayGestures(resolved)
                 is Action.OpenUrl -> doOpenUrl(context, routine, index, resolved, canLaunchActivity)
                 is Action.Share -> doShare(context, routine, index, resolved, canLaunchActivity)
                 is Action.MediaVolume -> doMediaVolume(context, resolved, ctx)
@@ -865,6 +866,14 @@ object RoutineExecutor {
      * 沿用「開啟 App／網址」的背景 Activity 啟動處理——前景直接跳出選單、背景改發可點擊通知。
      * 文字為空時記失敗（無可分享內容），不崩潰。
      */
+    private suspend fun doReplayGestures(action: Action.ReplayGestures): String? {
+        if (action.strokes.isEmpty()) error("沒有錄到任何操作")
+        val service = MacroService.instance
+            ?: error("請先在系統設定的「無障礙」開啟 Routina Flow 的小白點與錄製操作")
+        service.play(action.strokes)
+        return null
+    }
+
     private fun doShare(
         context: Context,
         routine: Routine,
@@ -2418,6 +2427,7 @@ object RoutineExecutor {
 
         is Action.EndForEach -> "結束逐項"
         is Action.RunRoutine -> "執行程序：${action.routineName.ifBlank { "(未選)" }}"
+        is Action.ReplayGestures -> "重播操作（${action.strokes.size} 個手勢）"
         is Action.RunHubApp -> {
             val app = action.appLabel.ifBlank { action.packageName.ifBlank { "(未選)" } }
             val capability = action.capabilityLabel.ifBlank { action.capabilityId.ifBlank { "(未選)" } }

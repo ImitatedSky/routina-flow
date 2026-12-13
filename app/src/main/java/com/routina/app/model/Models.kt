@@ -992,6 +992,16 @@ sealed class Action {
         val params: Map<String, String> = emptyMap()
     ) : Action()
 
+    /**
+     * 重播一段錄下來的觸控操作（由小白點的「錄製操作」產生，不在調色盤上）。
+     * 靠無障礙服務的 dispatchGesture 送出，見 [com.routina.app.engine.MacroService]。
+     */
+    @Serializable
+    @SerialName("replay_gestures")
+    data class ReplayGestures(
+        val strokes: List<MacroStroke> = emptyList()
+    ) : Action()
+
     companion object {
         const val METHOD_GET = "GET"
         const val METHOD_POST = "POST"
@@ -1035,6 +1045,17 @@ sealed class Action {
         val SOUND_TYPES = listOf(SOUND_NOTIFICATION, SOUND_ALARM, SOUND_RINGTONE)
     }
 }
+
+/**
+ * 錄下來的一筆觸控（單指）：手指按下前先等 [delayMs]，按住 [durationMs] 走過 [points]。
+ * [points] 是螢幕座標攤平成 x0,y0,x1,y1…；只有一點＝點擊或長按。
+ */
+@Serializable
+data class MacroStroke(
+    val delayMs: Long = 0,
+    val durationMs: Long = 1,
+    val points: List<Float> = emptyList()
+)
 
 /**
  * 一個全域變數（跨程序、可持久化）。以 [name] 為唯一鍵，[value] 為目前的值。
@@ -1189,6 +1210,8 @@ data class Routine(
      * 空清單＝沒有限制（舊資料相容）；手動執行一律不受限制，才能隨時測試。
      */
     val constraints: List<Condition> = emptyList(),
+    /** 列在懸浮小白點的選單裡（舊資料相容：預設不列） */
+    val inBubble: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
 ) {
     /** AlarmManager PendingIntent 的 requestCode：由 id 推導，穩定且不衝突。 */

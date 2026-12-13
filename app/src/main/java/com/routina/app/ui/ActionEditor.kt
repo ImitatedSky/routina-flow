@@ -1425,6 +1425,18 @@ fun ActionEditDialog(
                     }
                 }
 
+                is Action.ReplayGestures -> {
+                    val seconds = current.strokes.sumOf { it.delayMs + it.durationMs } / 1000.0
+                    Text(
+                        "錄下的 ${current.strokes.size} 個觸控，約 ${"%.1f".format(seconds)} 秒。" +
+                            "要改就從小白點重錄一次。\n\n" +
+                            "重播會點在當下的畫面上：從小白點、桌面小工具或觸發執行；" +
+                            "在這裡按執行會點到 Routina 自己。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 is Action.RunHubApp -> {
                     val context = LocalContext.current
                     // 只列有開放能力的成員：沒有能力的成員選了也沒事可做
@@ -2149,6 +2161,7 @@ private fun isActionValid(action: Action): Boolean = when (action) {
     is Action.RunRoutine -> action.routineId.isNotBlank()
     // 呼叫家族 App 要有收件人與能力；必填參數由對方判斷（我們讀不到對方的規則）
     is Action.RunHubApp -> action.packageName.isNotBlank() && action.capabilityId.isNotBlank()
+    is Action.ReplayGestures -> action.strokes.isNotEmpty()
 }
 
 /** 判斷式編輯器：左值 + 運算子 + 右值（為空／不為空時隱藏右值）。「如果」積木與程序的執行條件共用 */

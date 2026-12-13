@@ -368,6 +368,23 @@
             android:name=".engine.NotificationReplyReceiver"
             android:exported="false" />
 
+        <!--
+          懸浮小白點＋錄製／重播觸控操作。要使用者在系統的無障礙設定裡手動開啟；
+          permission 為系統要求的 BIND_ACCESSIBILITY_SERVICE（只有系統能綁定）。
+        -->
+        <service
+            android:name=".engine.MacroService"
+            android:exported="true"
+            android:label="@string/macro_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/macro_service" />
+        </service>
+
         <receiver
             android:name=".engine.AlarmReceiver"
             android:exported="false" />

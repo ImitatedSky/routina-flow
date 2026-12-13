@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
@@ -424,6 +425,25 @@ fun EditScreen(
                                 onClick = {
                                     showMenu = false
                                     showConstraints = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("放進小白點") },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.TouchApp, contentDescription = null)
+                                },
+                                trailingIcon = {
+                                    if (draft.inBubble) {
+                                        Icon(
+                                            Icons.Filled.Check,
+                                            contentDescription = "已放進",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    showMenu = false
+                                    draft = draft.copy(inBubble = !draft.inBubble)
                                 }
                             )
                             // 設為磚／加到桌面／複製／刪除只在編輯既有程序時有意義：

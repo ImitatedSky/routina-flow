@@ -114,6 +114,25 @@ class RoutineBackupFormatTest {
     }
 
     @Test
+    fun `錄製的操作與小白點旗標來回一趟不會走樣`() {
+        val stroke = com.routina.app.model.MacroStroke(delayMs = 120, durationMs = 60, points = listOf(10f, 20f, 30f, 40f))
+        val original = RoutineBackup(
+            routines = listOf(
+                Routine(
+                    id = "m1",
+                    inBubble = true,
+                    actions = listOf(com.routina.app.model.Action.ReplayGestures(listOf(stroke)))
+                )
+            )
+        )
+
+        val restored = decode(json.encodeToString(RoutineBackup.serializer(), original)).routines.single()
+
+        assertTrue(restored.inBubble)
+        assertEquals(stroke, (restored.actions.single() as com.routina.app.model.Action.ReplayGestures).strokes.single())
+    }
+
+    @Test
     fun `什麼都沒有的備份算空`() {
         assertTrue(RoutineBackup().isEmpty)
     }

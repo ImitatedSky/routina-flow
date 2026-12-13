@@ -19,4 +19,8 @@
     <string name="widget_config_title">選擇要執行的程序</string>
     <string name="widget_config_empty">還沒有例行程序，先回 Routina 建立一個。</string>
     <string name="widget_shortcut_missing">程序已刪除</string>
+
+    <!-- 無障礙服務：懸浮小白點與錄製操作 -->
+    <string name="macro_service_label">Routina Flow 小白點與錄製操作</string>
+    <string name="macro_service_description">顯示懸浮小白點，點一下展開常用的例行程序；也能把你在螢幕上的點擊與滑動錄下來，存成例行程序重複播放。只在你錄製時記錄觸控位置，不讀取任何畫面內容。</string>
 </resources>

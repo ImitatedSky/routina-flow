@@ -23,6 +23,7 @@ object AppSettings {
     private const val KEY_THEME = "theme_mode"
     private const val KEY_RUN_TOAST = "run_toast"
     private const val KEY_LOG_LIMIT = "log_limit"
+    private const val KEY_BUBBLE = "bubble"
 
     /** 紀錄保留上限的可選值；上限有意不做成無限，紀錄只用來回頭查一兩件事 */
     val LOG_LIMIT_CHOICES = listOf(20, 50, 100, 200)
@@ -35,6 +36,9 @@ object AppSettings {
         private set
     var logLimit by mutableStateOf(DEFAULT_LOG_LIMIT)
         private set
+    /** 無障礙服務開著時要不要顯示懸浮小白點 */
+    var bubbleEnabled by mutableStateOf(true)
+        private set
 
     private var loaded = false
 
@@ -46,6 +50,7 @@ object AppSettings {
             .getOrDefault(ThemeMode.SYSTEM)
         runToast = p.getBoolean(KEY_RUN_TOAST, true)
         logLimit = p.getInt(KEY_LOG_LIMIT, DEFAULT_LOG_LIMIT)
+        bubbleEnabled = p.getBoolean(KEY_BUBBLE, true)
         loaded = true
     }
 
@@ -62,6 +67,11 @@ object AppSettings {
     fun setLogLimit(context: Context, limit: Int) {
         logLimit = limit
         edit(context) { putInt(KEY_LOG_LIMIT, limit) }
+    }
+
+    fun setBubbleEnabled(context: Context, on: Boolean) {
+        bubbleEnabled = on
+        edit(context) { putBoolean(KEY_BUBBLE, on) }
     }
 
     private fun prefs(context: Context) =
