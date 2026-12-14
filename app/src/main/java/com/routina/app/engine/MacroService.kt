@@ -175,19 +175,20 @@ class MacroService : AccessibilityService() {
 
     private fun showMenu() {
         if (menu != null) return
-        val routines = RoutineRepository.get(this).routines.value.filter { it.inBubble }
+        // 錄製的操作收在「執行操作」裡，這層只列其他放進小白點的程序
+        val routines = RoutineRepository.get(this).routines.value.filter { it.inBubble && macroOf(it) == null }
 
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        if (routines.isEmpty()) {
-            list.addView(menuText("在程序的 ⋯ 選單勾「放進小白點」，就會列在這裡", Color.GRAY, clickable = false))
-        }
         routines.forEach { routine ->
-            val strokes = (routine.actions.singleOrNull() as? Action.ReplayGestures)?.strokes
             list.addView(menuText(routine.name.ifBlank { "未命名" }, Color.BLACK) {
                 closeMenu()
-                if (strokes.isNullOrEmpty()) RunFromOutside.run(this, routine.id) else showRepeatMenu(strokes)
+                RunFromOutside.run(this, routine.id)
             })
         }
+        list.addView(menuText("▶  執行操作", Color.rgb(0x2E, 0x7D, 0x32)) {
+            closeMenu()
+            showMacroMenu()
+        })
         list.addView(menuText("●  錄製操作", Color.rgb(0xD3, 0x2F, 0x2F)) {
             closeMenu()
             startRecording()
@@ -195,18 +196,107 @@ class MacroService : AccessibilityService() {
         showCard(list)
     }
 
-    /** 錄製的程序：選要跑幾次，0 代表一直循環到按停止 */
-    private fun showRepeatMenu(strokes: List<MacroStroke>) {
+    /** 只有一個「重播操作」動作的程序才算錄製的操作 */
+    private fun macroOf(routine: Routine): List<MacroStroke>? =
+        (routine.actions.singleOrNull() as? Action.ReplayGestures)?.strokes?.takeIf { it.isNotEmpty() }
+
+    private fun showMacroMenu() {
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        list.addView(menuText("要跑幾次？", Color.GRAY, clickable = false))
-        listOf(1, 5, 10, 50, 0).forEach { times ->
-            val label = if (times == 0) "∞  循環到按停止" else "$times 次"
-            list.addView(menuText(label, Color.BLACK) {
+        val macros = RoutineRepository.get(this).routines.value.mapNotNull { r -> macroOf(r)?.let { r to it } }
+        if (macros.isEmpty()) list.addView(menuText("還沒有錄製的操作", Color.GRAY, clickable = false))
+        macros.forEach { (routine, strokes) ->
+            list.addView(menuText(routine.name.ifBlank { "未命名" }, Color.BLACK) {
                 closeMenu()
-                startLoop(strokes, times)
+                showRunPanel(routine, strokes)
             })
         }
         showCard(list)
+    }
+
+    /** 執行前的設定：跑幾次（或一直循環）、每輪間隔；上次的設定會記住 */
+    private fun showRunPanel(routine: Routine, strokes: List<MacroStroke>) {
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val savedTimes = prefs.getInt(KEY_TIMES + routine.id, 1)
+        var forever = savedTimes == 0
+        var count = savedTimes.coerceAtLeast(1)
+        var gapSec = prefs.getInt(KEY_GAP + routine.id, 0)
+
+        val countText = stepValue()
+        val gapText = stepValue()
+        val foreverRow = menuText("", Color.BLACK)
+        fun refresh() {
+            countText.text = if (forever) "∞" else "$count"
+            gapText.text = "$gapSec 秒"
+            foreverRow.text = if (forever) "✓  循環到按停止" else "　  循環到按停止"
+        }
+        foreverRow.setOnClickListener { forever = !forever; refresh() }
+        refresh()
+
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        list.addView(menuText(routine.name.ifBlank { "未命名" }, Color.GRAY, clickable = false))
+        list.addView(stepper("次數", countText) { d ->
+            forever = false
+            count = (count + d).coerceIn(1, 999)
+            refresh()
+        })
+        list.addView(foreverRow)
+        list.addView(stepper("每輪間隔", gapText) { d ->
+            gapSec = (gapSec + d).coerceIn(0, 600)
+            refresh()
+        })
+        list.addView(menuText("▶  開始", Color.rgb(0x2E, 0x7D, 0x32)) {
+            val times = if (forever) 0 else count
+            prefs.edit().putInt(KEY_TIMES + routine.id, times).putInt(KEY_GAP + routine.id, gapSec).apply()
+            closeMenu()
+            startLoop(strokes, times, gapSec * 1000L)
+        })
+        val delete = menuText("刪除", Color.rgb(0xD3, 0x2F, 0x2F))
+        var confirming = false
+        delete.setOnClickListener {
+            if (!confirming) {
+                confirming = true
+                delete.text = "再點一次確定刪除"
+            } else {
+                prefs.edit().remove(KEY_TIMES + routine.id).remove(KEY_GAP + routine.id).apply()
+                RoutineManager.delete(this, routine.id)
+                closeMenu()
+            }
+        }
+        list.addView(delete)
+        showCard(list)
+    }
+
+    /** 一列「標籤　−　值　+」；點一下 ±1，長按 ±10 */
+    private fun stepper(label: String, value: TextView, onStep: (Int) -> Unit) = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(20), dp(4), dp(8), dp(4))
+        addView(
+            TextView(context).apply {
+                text = label
+                setTextColor(Color.BLACK)
+                textSize = 16f
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        addView(stepButton("−") { onStep(-it) })
+        addView(value, LinearLayout.LayoutParams(dp(60), LinearLayout.LayoutParams.WRAP_CONTENT))
+        addView(stepButton("+") { onStep(it) })
+    }
+
+    private fun stepValue() = TextView(this).apply {
+        setTextColor(Color.BLACK)
+        textSize = 16f
+        gravity = Gravity.CENTER
+    }
+
+    private fun stepButton(text: String, onStep: (Int) -> Unit) = TextView(this).apply {
+        this.text = text
+        setTextColor(Color.BLACK)
+        textSize = 22f
+        gravity = Gravity.CENTER
+        layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+        setOnClickListener { onStep(1) }
+        setOnLongClickListener { onStep(10); true }
     }
 
     private fun showCard(list: LinearLayout) {
@@ -216,6 +306,8 @@ class MacroService : AccessibilityService() {
                 cornerRadius = dp(16).toFloat()
             }
             elevation = dp(8).toFloat()
+            // 點到卡片空白處不要關掉選單
+            isClickable = true
             addView(list)
         }
         val root = FrameLayout(this).apply {
@@ -356,7 +448,7 @@ class MacroService : AccessibilityService() {
 
     // ---------- 重播 ----------
 
-    private fun startLoop(strokes: List<MacroStroke>, times: Int) {
+    private fun startLoop(strokes: List<MacroStroke>, times: Int, gapMs: Long) {
         if (loopJob != null) return
         loopJob = scope.launch {
             try {
@@ -370,6 +462,7 @@ class MacroService : AccessibilityService() {
                     } catch (e: IllegalStateException) {
                         delay(FIRST_DELAY_MS)
                     }
+                    if (times == 0 || round < times) delay(gapMs)
                 }
             } finally {
                 removeView(stopChip)
@@ -465,6 +558,8 @@ class MacroService : AccessibilityService() {
         private const val PREFS = "routina_bubble"
         private const val KEY_X = "x"
         private const val KEY_Y = "y"
+        private const val KEY_TIMES = "times_"
+        private const val KEY_GAP = "gap_"
         private const val BUBBLE_DP = 44
         private const val FIRST_DELAY_MS = 300L
         private const val PASS_THROUGH_DELAY_MS = 40L
