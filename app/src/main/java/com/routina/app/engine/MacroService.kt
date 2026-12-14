@@ -12,11 +12,14 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -233,7 +236,10 @@ class MacroService : AccessibilityService() {
         refresh()
 
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        list.addView(menuText(routine.name.ifBlank { "未命名" }, Color.GRAY, clickable = false))
+        list.addView(menuText("✎  " + routine.name.ifBlank { "未命名" }, Color.GRAY) {
+            closeMenu()
+            showRenamePanel(routine)
+        })
         list.addView(stepper("次數", countText) { d ->
             forever = false
             count = (count + d).coerceIn(1, 999)
@@ -264,6 +270,49 @@ class MacroService : AccessibilityService() {
         }
         list.addView(delete)
         showCard(list)
+    }
+
+    /** 改名；存好回到執行面板。點卡片外面就是不改 */
+    private fun showRenamePanel(routine: Routine) {
+        val input = EditText(this).apply {
+            setText(routine.name)
+            setTextColor(Color.BLACK)
+            textSize = 16f
+            setSingleLine()
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            selectAll()
+        }
+        val save = {
+            val name = input.text.toString().trim()
+            // 程序可能在 App 裡改過，拿最新的那份來改名
+            val latest = RoutineRepository.get(this).routines.value.find { it.id == routine.id } ?: routine
+            val renamed = if (name.isEmpty()) latest else latest.copy(name = name)
+            if (renamed != latest) RoutineManager.save(this, renamed)
+            closeMenu()
+            macroOf(renamed)?.let { showRunPanel(renamed, it) }
+        }
+        input.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE) save()
+            true
+        }
+        // 這個視窗拿得到焦點，返回鍵會送進來
+        input.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) closeMenu()
+            keyCode == KeyEvent.KEYCODE_BACK
+        }
+
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        list.addView(menuText("名稱", Color.GRAY, clickable = false))
+        list.addView(
+            input,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                leftMargin = dp(16)
+                rightMargin = dp(16)
+            }
+        )
+        list.addView(menuText("儲存", Color.rgb(0x2E, 0x7D, 0x32)) { save() })
+        showCard(list, withKeyboard = true)
+        input.requestFocus()
     }
 
     /** 一列「標籤　−　值　+」；點一下 ±1，長按 ±10 */
@@ -299,7 +348,7 @@ class MacroService : AccessibilityService() {
         setOnLongClickListener { onStep(10); true }
     }
 
-    private fun showCard(list: LinearLayout) {
+    private fun showCard(list: LinearLayout, withKeyboard: Boolean = false) {
         val card = ScrollView(this).apply {
             background = GradientDrawable().apply {
                 setColor(Color.WHITE)
@@ -314,7 +363,14 @@ class MacroService : AccessibilityService() {
             setBackgroundColor(Color.argb(60, 0, 0, 0))
             setOnClickListener { closeMenu() }
             val maxHeight = resources.displayMetrics.heightPixels * 2 / 3
-            addView(card, FrameLayout.LayoutParams(dp(260), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+            // 要打字時卡片靠上放，才不會被鍵盤蓋住
+            val cardParams = FrameLayout.LayoutParams(
+                dp(260),
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                if (withKeyboard) Gravity.TOP or Gravity.CENTER_HORIZONTAL else Gravity.CENTER
+            )
+            if (withKeyboard) cardParams.topMargin = resources.displayMetrics.heightPixels / 6
+            addView(card, cardParams)
             card.post {
                 if (card.height > maxHeight) {
                     card.layoutParams = (card.layoutParams as FrameLayout.LayoutParams).apply { height = maxHeight }
@@ -322,6 +378,10 @@ class MacroService : AccessibilityService() {
             }
         }
         val params = overlayParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+        if (withKeyboard) {
+            params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+            params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+        }
         if (addView(root, params)) menu = root
     }
 
@@ -433,17 +493,15 @@ class MacroService : AccessibilityService() {
             Toast.makeText(this, "沒有錄到任何操作", Toast.LENGTH_SHORT).show()
             return
         }
-        val name = "錄製操作 " + SimpleDateFormat("MM/dd HH:mm", Locale.TAIWAN).format(Date())
-        RoutineManager.save(
-            this,
-            Routine(
-                name = name,
-                trigger = Trigger.Manual,
-                actions = listOf(Action.ReplayGestures(strokes)),
-                inBubble = true
-            )
+        val routine = Routine(
+            name = "錄製操作 " + SimpleDateFormat("MM/dd HH:mm", Locale.TAIWAN).format(Date()),
+            trigger = Trigger.Manual,
+            actions = listOf(Action.ReplayGestures(strokes)),
+            inBubble = true
         )
-        Toast.makeText(this, "已存成程序：$name", Toast.LENGTH_SHORT).show()
+        RoutineManager.save(this, routine)
+        // 已經存好了；接著讓使用者取名，不取就用預設名
+        showRenamePanel(routine)
     }
 
     // ---------- 重播 ----------
