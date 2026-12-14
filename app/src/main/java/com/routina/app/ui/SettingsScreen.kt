@@ -182,7 +182,7 @@ fun SettingsScreen(
                 }
                 SwitchRow(
                     title = "顯示小白點",
-                    description = "點一下展開放進小白點的程序與「錄製操作」，拖曳可換位置。",
+                    description = "按住滑到選項放開，或點一下再選；馬上拖可以換位置。",
                     checked = AppSettings.bubbleEnabled,
                     onCheckedChange = {
                         AppSettings.setBubbleEnabled(context, it)
@@ -192,8 +192,9 @@ fun SettingsScreen(
                 RowDivider()
                 InfoRow(
                     title = "怎麼錄製？",
-                    body = "小白點 →「錄製操作」，照平常點、滑手機，按「停止錄製」就存成一支程序。" +
-                        "之後從小白點、桌面小工具或任何觸發重播。只錄單指；螢幕方向要和錄的時候一樣。"
+                    body = "小白點 →「錄製」，照平常點、滑手機，按 ■ 或音量下鍵結束，取個名字就存好了。" +
+                        "之後從小白點的「清單」設定次數、間隔、速度再執行，也能釘在小白點上一滑就跑。" +
+                        "只錄單指；螢幕方向要和錄的時候一樣。"
                 )
             }
 

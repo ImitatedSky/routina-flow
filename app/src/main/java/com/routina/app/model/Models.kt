@@ -999,7 +999,10 @@ sealed class Action {
     @Serializable
     @SerialName("replay_gestures")
     data class ReplayGestures(
-        val strokes: List<MacroStroke> = emptyList()
+        val strokes: List<MacroStroke> = emptyList(),
+        /** 錄製時的螢幕大小（像素），重播時換算座標用；0 = 舊資料，照原座標重播 */
+        val screenW: Int = 0,
+        val screenH: Int = 0
     ) : Action()
 
     companion object {

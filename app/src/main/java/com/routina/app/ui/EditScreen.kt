@@ -428,7 +428,7 @@ fun EditScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text("放進小白點") },
+                                text = { Text("釘在小白點") },
                                 leadingIcon = {
                                     Icon(Icons.Filled.TouchApp, contentDescription = null)
                                 },
