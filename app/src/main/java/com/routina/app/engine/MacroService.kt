@@ -56,9 +56,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.coroutines.resume
 import kotlin.math.abs
 
@@ -91,6 +88,7 @@ class MacroService : AccessibilityService() {
     private var recorder: RecorderView? = null
     private var pill: View? = null
     private var pillStatus: TextView? = null
+    private var pauseButton: TextView? = null
     private var countdown: TextView? = null
 
     private var playJob: Job? = null
@@ -258,10 +256,18 @@ class MacroService : AccessibilityService() {
     private fun openRadial(): BubbleMenuView? {
         val params = bubbleParams
         if (menu != null || params == null) return null
+        // 第一次先講怎麼用，看完才開選單
+        if (!prefs.getBoolean(KEY_GUIDE_SEEN, false)) {
+            prefs.edit().putBoolean(KEY_GUIDE_SEEN, true).apply()
+            panels.showGuide()
+            return null
+        }
         val pinned = RoutineRepository.get(this).routines.value.filter { it.inBubble }.take(MAX_PINNED)
-        val items = pinned.map { BubbleMenuView.Item(it.name.ifBlank { "未命名" }, MacroUi.SLATE) } +
-            BubbleMenuView.Item("清單", MacroUi.SAGE) +
-            BubbleMenuView.Item("錄製", MacroUi.TERRA)
+        val items = pinned.map {
+            BubbleMenuView.Item(it.name.ifBlank { "未命名" }, MacroUi.SLATE, BubbleMenuView.Icon.PLAY)
+        } +
+            BubbleMenuView.Item("清單", MacroUi.SAGE, BubbleMenuView.Icon.LIST) +
+            BubbleMenuView.Item("錄製", MacroUi.TERRA, BubbleMenuView.Icon.RECORD)
         val half = dp(BUBBLE_DP) / 2f
         val view = BubbleMenuView(
             this, params.x + half, params.y + half, items,
@@ -279,6 +285,12 @@ class MacroService : AccessibilityService() {
         if (!addView(view, window)) return null
         menu = view
         return view
+    }
+
+    /** 給說明卡的「知道了」用：關掉說明，直接把選單打開 */
+    internal fun openMenu() {
+        closeMenu()
+        openRadial()
     }
 
     private fun runPinned(routine: Routine) {
@@ -419,9 +431,9 @@ class MacroService : AccessibilityService() {
         val params = overlayParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
 
         val root = RecorderView()
-        val status = TextView(this).apply { text = "●  0" }
+        val status = TextView(this).apply { text = "●  錄製中" }
         root.addView(
-            controlPill(status) { finishRecording() },
+            controlPill(status, pillButton("完成", MacroUi.TERRA) { finishRecording() }),
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -449,7 +461,7 @@ class MacroService : AccessibilityService() {
                     )
                     root.strokes += stroke
                     lastUpAt = e.eventTime
-                    status.text = "●  ${root.strokes.size}"
+                    status.text = "●  錄製中　${root.strokes.size}"
                     root.invalidate()
                     passThrough(root, params, stroke)
                 }
@@ -461,6 +473,12 @@ class MacroService : AccessibilityService() {
             root.size = screenSize()
             recorder = root
             refreshBubble()
+            // 頭幾次錄製才提示，之後就不囉嗦
+            val shown = prefs.getInt(KEY_RECORD_HINTS, 0)
+            if (shown < 3) {
+                prefs.edit().putInt(KEY_RECORD_HINTS, shown + 1).apply()
+                showHint("照平常操作就會錄下來，按「完成」或音量下鍵結束")
+            }
         }
     }
 
@@ -498,13 +516,21 @@ class MacroService : AccessibilityService() {
         }
         val pinned = RoutineRepository.get(this).routines.value.count { it.inBubble }
         val routine = Routine(
-            name = "錄製操作 " + SimpleDateFormat("MM/dd HH:mm", Locale.TAIWAN).format(Date()),
+            name = nextMacroName(),
             trigger = Trigger.Manual,
             actions = listOf(Action.ReplayGestures(root.strokes.toList(), root.size.first, root.size.second)),
             inBubble = pinned < MAX_PINNED
         )
         RoutineManager.save(this, routine)
         panels.showRename(routine.id)
+    }
+
+    /** 預設名「操作 1、操作 2…」：短，放射選單的圓圈裡放得下 */
+    private fun nextMacroName(): String {
+        val names = RoutineRepository.get(this).routines.value.map { it.name }
+        var n = 1
+        while ("操作 $n" in names) n++
+        return "操作 $n"
     }
 
     // ---------- 重播 ----------
@@ -558,6 +584,7 @@ class MacroService : AccessibilityService() {
                     listOf(pill, this@MacroService.countdown).forEach { removeView(it) }
                     pill = null
                     pillStatus = null
+                    pauseButton = null
                     this@MacroService.countdown = null
                     refreshBubble()
                 }
@@ -587,7 +614,7 @@ class MacroService : AccessibilityService() {
         while (run.times == 0 || done < run.times) {
             progress = when {
                 !loop -> ""
-                run.times == 0 -> "${done + 1}"
+                run.times == 0 -> "第 ${done + 1} 輪"
                 else -> "${done + 1}/${run.times}"
             }
             updatePill()
@@ -633,35 +660,38 @@ class MacroService : AccessibilityService() {
 
     // ---------- 控制條與倒數 ----------
 
-    /** 放在小白點位置的控制條：左邊是狀態，右邊紅色方塊是停止 */
-    private fun controlPill(status: TextView, onStop: () -> Unit) = LinearLayout(this).apply {
+    /** 放在小白點位置的控制條：左邊是狀態，右邊是寫了字的按鈕 */
+    private fun controlPill(status: TextView, vararg buttons: View) = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
         background = roundedBg(MacroUi.SLATE, dp(22).toFloat())
+        setPadding(0, dp(4), dp(4), dp(4))
         status.setTextColor(Color.WHITE)
         status.textSize = 14f
-        status.setPadding(dp(16), dp(11), dp(12), dp(11))
+        status.setPadding(dp(16), dp(7), dp(10), dp(7))
         addView(status)
-        addView(
-            TextView(context).apply {
-                text = "■"
-                setTextColor(Color.WHITE)
-                textSize = 14f
-                gravity = Gravity.CENTER
-                background = roundedBg(MacroUi.TERRA, dp(18).toFloat())
-                setOnClickListener { onStop() }
-            },
-            LinearLayout.LayoutParams(dp(42), dp(36)).apply { rightMargin = dp(4) }
-        )
+        buttons.forEach { addView(it) }
+    }
+
+    private fun pillButton(text: String, color: Int, onClick: () -> Unit) = TextView(this).apply {
+        this.text = text
+        setTextColor(Color.WHITE)
+        textSize = 14f
+        gravity = Gravity.CENTER
+        background = roundedBg(color, dp(18).toFloat())
+        setPadding(dp(14), dp(8), dp(14), dp(8))
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { leftMargin = dp(4) }
+        setOnClickListener { onClick() }
     }
 
     private fun showPlayPill() {
-        val status = TextView(this).apply {
-            setOnClickListener {
-                paused.value = !paused.value
-                updatePill()
-            }
+        val status = TextView(this)
+        val pause = pillButton("暫停", MacroUi.SLATE_LIGHT) {
+            paused.value = !paused.value
+            updatePill()
         }
-        val view = controlPill(status) { stopPlay() }
+        val view = controlPill(status, pause, pillButton("停止", MacroUi.TERRA) { stopPlay() })
         val params = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.TOP or (if (bubbleOnRight()) Gravity.END else Gravity.START)
             y = bubbleY()
@@ -669,13 +699,35 @@ class MacroService : AccessibilityService() {
         if (addView(view, params)) {
             pill = view
             pillStatus = status
+            pauseButton = pause
             updatePill()
         }
     }
 
     private fun updatePill() {
-        val icon = if (paused.value) "▶" else "❚❚"
-        pillStatus?.text = if (progress.isEmpty()) icon else "$icon  $progress"
+        pillStatus?.text = when {
+            paused.value -> "已暫停"
+            progress.isEmpty() -> "執行中"
+            else -> progress
+        }
+        pauseButton?.text = if (paused.value) "繼續" else "暫停"
+    }
+
+    /** 螢幕上方的一行提示，幾秒後自己消失；不吃觸控，不會擋到操作 */
+    private fun showHint(text: String) {
+        val view = TextView(this).apply {
+            this.text = text
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            background = roundedBg(MacroUi.SLATE, dp(18).toFloat())
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+        }
+        val params = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = dp(72)
+            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
+        if (addView(view, params)) handler.postDelayed({ removeView(view) }, HINT_MS)
     }
 
     private fun showCountdown(n: Int) {
@@ -736,6 +788,9 @@ class MacroService : AccessibilityService() {
         private const val KEY_TIMES = "times_"
         private const val KEY_GAP = "gap_"
         private const val KEY_SPEED = "speed_"
+        private const val KEY_GUIDE_SEEN = "guide_seen"
+        private const val KEY_RECORD_HINTS = "record_hints"
+        private const val HINT_MS = 3500L
         private const val BUBBLE_DP = 44
         private const val CARD_DP = 280
         private const val SHOWN_MARKS = 8

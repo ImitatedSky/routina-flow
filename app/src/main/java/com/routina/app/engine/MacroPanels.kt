@@ -16,6 +16,7 @@ import com.routina.app.model.Routine
 /** 小白點用的顏色，取自 Routina 圖示 */
 internal object MacroUi {
     val SLATE = Color.rgb(0x57, 0x60, 0x65)
+    val SLATE_LIGHT = Color.rgb(0x7D, 0x87, 0x8C)
     val SAGE = Color.rgb(0x8F, 0xA0, 0x8A)
     val TERRA = Color.rgb(0xDC, 0x90, 0x72)
     val CREAM = Color.rgb(0xFC, 0xF7, 0xF3)
@@ -43,9 +44,29 @@ internal class MacroPanels(private val host: MacroService) {
         val list = column()
         if (macros.isEmpty()) list.addView(caption("還沒有錄製的操作"))
         macros.forEach { routine ->
-            val dot = if (routine.inBubble) "●" else "○"
-            list.addView(row("$dot  ${routine.name.ifBlank { "未命名" }}") { showRunPanel(routine.id) })
+            val run = host.runSettings(routine.id)
+            val times = if (run.times == 0) "循環" else "${run.times} 次"
+            list.addView(summaryRow(routine.name.ifBlank { "未命名" }, "$times　›") { showRunPanel(routine.id) })
         }
+        list.addView(row("怎麼用？", MacroUi.MUTED) { showGuide() })
+        host.showCard(list)
+    }
+
+    // ---------- 說明 ----------
+
+    /** 小白點的手勢看不出來，第一次打開時先講一遍；之後從清單最下面還找得到 */
+    fun showGuide() {
+        val list = column()
+        list.addView(caption("小白點怎麼用"))
+        list.addView(guideRow("點一下", "打開選單，再點要的選項"))
+        list.addView(guideRow("按住再滑", "按住不放，滑到選項上放開，一步完成"))
+        list.addView(guideRow("直接拖", "換位置"))
+        list.addView(caption("選單裡"))
+        list.addView(guideRow("● 錄製", "把接下來的點擊和滑動錄下來"))
+        list.addView(guideRow("▶ 名字", "馬上重播這筆操作"))
+        list.addView(guideRow("☰ 清單", "所有操作；設定次數、循環、速度，改步驟"))
+        list.addView(caption("重播或錄製中，按音量下鍵隨時停止"))
+        list.addView(block("知道了", MacroUi.SAGE) { host.openMenu() })
         host.showCard(list)
     }
 
@@ -77,6 +98,11 @@ internal class MacroPanels(private val host: MacroService) {
 
         val list = column()
         list.addView(row("✎  ${routine.name.ifBlank { "未命名" }}", MacroUi.MUTED) { showRename(routineId) })
+        // 最常按的放最上面，面板太長要捲動時也看得到
+        list.addView(block("▶  開始", MacroUi.SAGE) {
+            host.closeMenu()
+            host.startMacro(routine)
+        })
         list.addView(stepper("次數", countText) { d ->
             count = (count + d).coerceIn(1, 999)
             run = run.copy(times = count)
@@ -95,10 +121,6 @@ internal class MacroPanels(private val host: MacroService) {
         val steps = action.strokes
         list.addView(row("步驟　${steps.size} 步・${seconds(steps.totalMs())} 秒　›") { showSteps(routineId) })
         list.addView(row(check(routine.inBubble, "釘在小白點")) { togglePin(routine) })
-        list.addView(block("▶  開始", MacroUi.SAGE) {
-            host.closeMenu()
-            host.startMacro(routine)
-        })
         list.addView(confirmRow("刪除", "再點一次確定刪除") {
             host.clearRunSettings(routineId)
             RoutineManager.delete(host, routineId)
@@ -232,6 +254,48 @@ internal class MacroPanels(private val host: MacroService) {
         textSize = 16f
         setPadding(host.dp(20), host.dp(13), host.dp(20), host.dp(13))
         setOnClickListener { onClick() }
+    }
+
+    /** 左邊名字、右邊一小段摘要的列 */
+    private fun summaryRow(text: String, summary: String, onClick: () -> Unit) = LinearLayout(host).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(host.dp(20), host.dp(13), host.dp(20), host.dp(13))
+        addView(
+            TextView(context).apply {
+                this.text = text
+                setTextColor(MacroUi.INK)
+                textSize = 16f
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        addView(TextView(context).apply {
+            this.text = summary
+            setTextColor(MacroUi.MUTED)
+            textSize = 14f
+        })
+        setOnClickListener { onClick() }
+    }
+
+    /** 說明卡的一列：左邊是動作，右邊是它會怎樣 */
+    private fun guideRow(action: String, result: String) = LinearLayout(host).apply {
+        setPadding(host.dp(20), host.dp(7), host.dp(20), host.dp(7))
+        addView(
+            TextView(context).apply {
+                text = action
+                setTextColor(MacroUi.INK)
+                textSize = 15f
+                paint.isFakeBoldText = true
+            },
+            LinearLayout.LayoutParams(host.dp(84), LinearLayout.LayoutParams.WRAP_CONTENT)
+        )
+        addView(
+            TextView(context).apply {
+                text = result
+                setTextColor(MacroUi.INK)
+                textSize = 15f
+            },
+            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        )
     }
 
     /** 整條的圓角色塊按鈕 */

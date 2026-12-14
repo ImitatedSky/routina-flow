@@ -42,13 +42,16 @@ class BubbleMenuView(
     private val onDismiss: () -> Unit
 ) : View(context) {
 
-    class Item(val label: String, val color: Int)
+    enum class Icon { PLAY, RECORD, LIST }
+
+    /** 一顆選項：上面是圖示（這顆是做什麼的），下面是名字 */
+    class Item(val label: String, val color: Int, val icon: Icon)
 
     // 不叫 density：TextPaint 自己有同名欄位，在 apply 裡會被它蓋掉
     private val scale = resources.displayMetrics.density
     private val bubbleR = 22 * scale
-    private val itemR = 30 * scale
-    private val ringR = 116 * scale
+    private val itemR = 32 * scale
+    private val ringR = 122 * scale
     private val edge = itemR + 8 * scale
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -59,9 +62,11 @@ class BubbleMenuView(
     }
     private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        textSize = 12 * scale
+        textSize = 11 * scale
         isFakeBoldText = true
     }
+    private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val iconPath = Path()
     private val logo = BitmapFactory.decodeResource(resources, R.drawable.bubble_icon)
     private val logoRect = RectF()
     private val jelly = Path()
@@ -69,7 +74,7 @@ class BubbleMenuView(
         val width = (itemR * 2 - 10 * scale).toInt()
         StaticLayout.Builder.obtain(item.label, 0, item.label.length, text, width)
             .setAlignment(Layout.Alignment.ALIGN_CENTER)
-            .setMaxLines(2)
+            .setMaxLines(1)
             .setEllipsize(TextUtils.TruncateAt.END)
             .build()
     }
@@ -162,11 +167,41 @@ class BubbleMenuView(
             canvas.drawCircle(x, y, r, fill)
             if (i == hover) canvas.drawCircle(x, y, r, ring)
             if (progress > 0.6f) {
+                drawIcon(canvas, items[i].icon, x, y - 9 * scale)
                 val label = labels[i]
                 canvas.save()
-                canvas.translate(x - label.width / 2f, y - label.height / 2f)
+                canvas.translate(x - label.width / 2f, y + 4 * scale)
                 label.draw(canvas)
                 canvas.restore()
+            }
+        }
+    }
+
+    private fun drawIcon(canvas: Canvas, icon: Icon, cx: Float, cy: Float) {
+        val s = 8 * scale
+        iconPaint.style = Paint.Style.FILL
+        when (icon) {
+            Icon.PLAY -> {
+                iconPath.rewind()
+                iconPath.moveTo(cx - s * 0.7f, cy - s)
+                iconPath.lineTo(cx - s * 0.7f, cy + s)
+                iconPath.lineTo(cx + s, cy)
+                iconPath.close()
+                canvas.drawPath(iconPath, iconPaint)
+            }
+            Icon.RECORD -> {
+                canvas.drawCircle(cx, cy, s * 0.55f, iconPaint)
+                iconPaint.style = Paint.Style.STROKE
+                iconPaint.strokeWidth = 2 * scale
+                canvas.drawCircle(cx, cy, s, iconPaint)
+            }
+            Icon.LIST -> {
+                iconPaint.style = Paint.Style.STROKE
+                iconPaint.strokeWidth = 2.5f * scale
+                for (row in -1..1) {
+                    val y = cy + row * s * 0.7f
+                    canvas.drawLine(cx - s, y, cx + s, y, iconPaint)
+                }
             }
         }
     }
