@@ -18,6 +18,7 @@ import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -25,14 +26,21 @@ import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.routina.app.R
 import com.routina.app.data.AppSettings
 import com.routina.app.data.RoutineRepository
 import com.routina.app.model.Action
 import com.routina.app.model.MacroStroke
 import com.routina.app.model.Routine
 import com.routina.app.model.Trigger
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -61,6 +69,9 @@ class MacroService : AccessibilityService() {
     private var menu: View? = null
     private var recorder: View? = null
     private var replaying = false
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var loopJob: Job? = null
+    private var stopChip: TextView? = null
 
     override fun onServiceConnected() {
         wm = getSystemService(WindowManager::class.java)
@@ -73,6 +84,8 @@ class MacroService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        scope.cancel()
+        removeView(stopChip).also { stopChip = null }
         removeView(menu).also { menu = null }
         removeView(recorder).also { recorder = null }
         removeView(bubble).also { bubble = null }
@@ -84,7 +97,7 @@ class MacroService : AccessibilityService() {
 
     /** 依設定顯示或收起小白點；錄製或重播中一律收起，免得擋到手勢 */
     fun refreshBubble() {
-        val want = AppSettings.bubbleEnabled && recorder == null && !replaying
+        val want = AppSettings.bubbleEnabled && recorder == null && !replaying && loopJob == null
         if (want && bubble == null) showBubble()
         if (!want && bubble != null) {
             removeView(bubble)
@@ -100,13 +113,17 @@ class MacroService : AccessibilityService() {
             x = prefs.getInt(KEY_X, 0)
             y = prefs.getInt(KEY_Y, resources.displayMetrics.heightPixels / 3)
         }
-        val view = View(this).apply {
+        val view = ImageView(this).apply {
+            setImageResource(R.drawable.bubble_icon)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(7), dp(7), dp(7), dp(7))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.WHITE)
-                setStroke(dp(3), Color.argb(90, 0, 0, 0))
+                setStroke(dp(1), Color.argb(60, 0, 0, 0))
             }
-            alpha = 0.85f
+            elevation = dp(4).toFloat()
+            alpha = 0.9f
             contentDescription = "Routina 小白點"
         }
 
@@ -165,16 +182,34 @@ class MacroService : AccessibilityService() {
             list.addView(menuText("在程序的 ⋯ 選單勾「放進小白點」，就會列在這裡", Color.GRAY, clickable = false))
         }
         routines.forEach { routine ->
+            val strokes = (routine.actions.singleOrNull() as? Action.ReplayGestures)?.strokes
             list.addView(menuText(routine.name.ifBlank { "未命名" }, Color.BLACK) {
                 closeMenu()
-                RunFromOutside.run(this, routine.id)
+                if (strokes.isNullOrEmpty()) RunFromOutside.run(this, routine.id) else showRepeatMenu(strokes)
             })
         }
         list.addView(menuText("●  錄製操作", Color.rgb(0xD3, 0x2F, 0x2F)) {
             closeMenu()
             startRecording()
         })
+        showCard(list)
+    }
 
+    /** 錄製的程序：選要跑幾次，0 代表一直循環到按停止 */
+    private fun showRepeatMenu(strokes: List<MacroStroke>) {
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        list.addView(menuText("要跑幾次？", Color.GRAY, clickable = false))
+        listOf(1, 5, 10, 50, 0).forEach { times ->
+            val label = if (times == 0) "∞  循環到按停止" else "$times 次"
+            list.addView(menuText(label, Color.BLACK) {
+                closeMenu()
+                startLoop(strokes, times)
+            })
+        }
+        showCard(list)
+    }
+
+    private fun showCard(list: LinearLayout) {
         val card = ScrollView(this).apply {
             background = GradientDrawable().apply {
                 setColor(Color.WHITE)
@@ -321,6 +356,53 @@ class MacroService : AccessibilityService() {
 
     // ---------- 重播 ----------
 
+    private fun startLoop(strokes: List<MacroStroke>, times: Int) {
+        if (loopJob != null) return
+        loopJob = scope.launch {
+            try {
+                var round = 0
+                while (times == 0 || round < times) {
+                    round++
+                    showStopChip(if (times == 0) "■  停止（第 $round 輪）" else "■  停止（$round/$times）")
+                    // 切畫面時系統偶爾會取消手勢；循環時跳過這輪繼續，不整個停掉
+                    try {
+                        play(strokes)
+                    } catch (e: IllegalStateException) {
+                        delay(FIRST_DELAY_MS)
+                    }
+                }
+            } finally {
+                removeView(stopChip)
+                stopChip = null
+                loopJob = null
+                refreshBubble()
+            }
+        }
+    }
+
+    /** 停止鈕放在小白點原本的位置——那是使用者自己挑的、不擋操作的地方 */
+    private fun showStopChip(text: String) {
+        stopChip?.let { it.text = text; return }
+        val prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val onRight = prefs.getInt(KEY_X, 0) > resources.displayMetrics.widthPixels / 2
+        val params = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.TOP or (if (onRight) Gravity.END else Gravity.START)
+            y = prefs.getInt(KEY_Y, resources.displayMetrics.heightPixels / 3)
+        }
+        val chip = TextView(this).apply {
+            this.text = text
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(0xD3, 0x2F, 0x2F))
+                cornerRadius = dp(20).toFloat()
+            }
+            setOnClickListener { loopJob?.cancel() }
+        }
+        if (addView(chip, params)) stopChip = chip
+    }
+
     /** 依序送出每一筆手勢；送不出或被系統取消就丟例外，由執行器記成失敗 */
     suspend fun play(strokes: List<MacroStroke>) {
         withContext(Dispatchers.Main) {
@@ -334,7 +416,8 @@ class MacroService : AccessibilityService() {
                 check(dispatch(stroke)) { "第 ${i + 1} 筆手勢被系統取消" }
             }
         } finally {
-            withContext(Dispatchers.Main) {
+            // 被取消時也要把小白點放回來；沒有 NonCancellable 這段根本不會跑
+            withContext(NonCancellable + Dispatchers.Main) {
                 replaying = false
                 refreshBubble()
             }
