@@ -3,7 +3,12 @@ package com.routina.app.engine
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.ComposeShader
+import android.graphics.Matrix
+import android.graphics.PorterDuff
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.ColorFilter
@@ -132,7 +137,8 @@ class BubbleMenuView(
     enum class Icon { RECORD, PLAY, LIST, APP }
 
     /** 一顆選項：上面是圖示（這顆是做什麼的），下面是名字 */
-    class Item(val label: String, val color: Int, val icon: Icon)
+    /** [image] 有給就拿它當底圖，蓋過 [color] */
+    class Item(val label: String, val color: Int, val icon: Icon, val image: Bitmap? = null)
 
     // 不叫 density：TextPaint 自己有同名欄位，在 apply 裡會被它蓋掉
     private val scale = resources.displayMetrics.density
@@ -148,6 +154,10 @@ class BubbleMenuView(
     private val visible = if (bars) 5 else 4
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val imageShaders = items.map { item ->
+        item.image?.let { BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) }
+    }
+    private val imageMatrix = Matrix()
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 3 * scale
@@ -296,7 +306,14 @@ class BubbleMenuView(
             }
             val r = itemR * (if (i == pressed) 1.12f else 1f) * progress.coerceIn(0f, 1f) * spot.size
             fill.color = items[i].color
+            fill.shader = imageShader(i, x - r, y - r, 2 * r, 2 * r)
             canvas.drawCircle(x, y, r, fill)
+            if (fill.shader != null) {
+                // 底圖上蓋一層暗的，白色的圖示和名字才看得到
+                fill.shader = null
+                fill.color = ColorUtils.setAlphaComponent(MacroUi.INK, 110)
+                canvas.drawCircle(x, y, r, fill)
+            }
             if (i == pressed) canvas.drawCircle(x, y, r, ring)
             if (progress > 0.6f && spot.size > 0.8f) {
                 drawIcon(canvas, items[i].icon, x, y - 9 * scale)
@@ -336,33 +353,60 @@ class BubbleMenuView(
         if (barRect.width() <= 0f) return
         val focus = focus(spot)
         val corner = 14 * scale * spot.size
-        // 正中間那條是亮的，越往外越暗
-        val dim = ColorUtils.blendARGB(items[spot.index].color, MacroUi.INK, 0.22f * abs(spot.offset).coerceAtMost(3f))
-        val color = ColorUtils.blendARGB(dim, MacroUi.CREAM, focus)
-        // 放字的那一端是實的，往 Dot／螢幕邊那一端漸漸變透明
-        val onRight = anchorX > width / 2f
-        fill.shader = LinearGradient(
-            if (onRight) barRect.left else barRect.right, 0f,
-            if (onRight) barRect.right else barRect.left, 0f,
-            intArrayOf(color, color, ColorUtils.setAlphaComponent(color, 40)),
-            floatArrayOf(0f, 0.4f, 1f), Shader.TileMode.CLAMP
-        )
+        // 正中間那條是原本的顏色／圖片，外面加一圈亮框；越往外越暗
+        val dim = (0.25f + 0.2f * abs(spot.offset)).coerceAtMost(0.8f) * (1 - focus)
+        val color = ColorUtils.blendARGB(items[spot.index].color, MacroUi.INK, dim)
+        val image = imageShader(spot.index, barRect.left, barRect.top, barRect.width(), barRect.height())
+        if (image != null) {
+            fill.shader = ComposeShader(image, fade(Color.WHITE), PorterDuff.Mode.DST_IN)
+            canvas.drawRoundRect(barRect, corner, corner, fill)
+            // 底圖上蓋一層暗的，字才看得到
+            fill.shader = fade(ColorUtils.setAlphaComponent(MacroUi.INK, (120 + 135 * dim).toInt()))
+        } else {
+            fill.shader = fade(color)
+        }
         canvas.drawRoundRect(barRect, corner, corner, fill)
         fill.shader = null
         if (spot.index == pressed) {
             ring.color = MacroUi.TERRA
             canvas.drawRoundRect(barRect, corner, corner, ring)
+        } else if (focus > 0f) {
+            ring.shader = fade(ColorUtils.setAlphaComponent(MacroUi.CREAM, (255 * focus).toInt()))
+            canvas.drawRoundRect(barRect, corner, corner, ring)
+            ring.shader = null
         }
         if (progress > 0.6f && spot.size > 0.8f) {
             val label = labels[spot.index]
-            // 轉到一半時兩個顏色都是灰的會看不到字，所以過半就直接換
-            text.color = if (focus > 0.5f) MacroUi.INK else Color.WHITE
+            // 底色很淺的時候白字看不到
+            text.color = if (image == null && ColorUtils.calculateLuminance(color) > 0.55) MacroUi.INK else Color.WHITE
             canvas.save()
             canvas.clipRect(barRect)
             canvas.translate(barRect.left.coerceAtLeast(0f) + 18 * scale, y - label.height / 2f)
             label.draw(canvas)
             canvas.restore()
         }
+    }
+
+    /** 放字的那一端是實的，往 Dot／螢幕邊那一端漸漸變透明 */
+    private fun fade(color: Int): Shader {
+        val onRight = anchorX > width / 2f
+        return LinearGradient(
+            if (onRight) barRect.left else barRect.right, 0f,
+            if (onRight) barRect.right else barRect.left, 0f,
+            intArrayOf(color, color, ColorUtils.setAlphaComponent(color, Color.alpha(color) * 40 / 255)),
+            floatArrayOf(0f, 0.4f, 1f), Shader.TileMode.CLAMP
+        )
+    }
+
+    /** 第 [index] 個選項的底圖，縮放成剛好鋪滿這個範圍；沒有底圖回 null */
+    private fun imageShader(index: Int, left: Float, top: Float, w: Float, h: Float): Shader? {
+        val shader = imageShaders[index] ?: return null
+        val image = items[index].image ?: return null
+        val s = maxOf(w / image.width, h / image.height)
+        imageMatrix.setScale(s, s)
+        imageMatrix.postTranslate(left + (w - image.width * s) / 2, top + (h - image.height * s) / 2)
+        shader.setLocalMatrix(imageMatrix)
+        return shader
     }
 
     private fun drawIcon(canvas: Canvas, icon: Icon, cx: Float, cy: Float) {

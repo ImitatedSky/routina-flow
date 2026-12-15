@@ -92,8 +92,13 @@ fun SettingsScreen(
         if (uri != null) cropSource = AppSettings.loadImage(context, uri)
     }
     cropSource?.let { source ->
-        DotImageCropDialog(
+        ImageCropDialog(
             source = source,
+            shape = when (AppSettings.bubbleShape) {
+                BubbleShape.CIRCLE -> CircleShape
+                BubbleShape.ROUNDED -> RoundedCornerShape(28)
+                BubbleShape.SQUARE -> RoundedCornerShape(8)
+            },
             onDismiss = { cropSource = null },
             onConfirm = { left, top, side ->
                 if (AppSettings.setBubbleImage(context, source, left, top, side)) MacroService.instance?.restyleBubble()
@@ -553,9 +558,14 @@ private fun importedSummary(routineCount: Int, extras: RoutineBackup?): String =
     }
 }.joinToString("、", prefix = "已匯入 ")
 
-/** 裁切畫面：框框就是 Dot 的形狀，拖曳移動圖片、兩指縮放，框裡看到的就是 Dot 會顯示的 */
+/** 裁切畫面：框框是 [shape] 的形狀，拖曳移動圖片、兩指縮放，框裡看到的就是之後會顯示的 */
 @Composable
-private fun DotImageCropDialog(source: Bitmap, onDismiss: () -> Unit, onConfirm: (left: Int, top: Int, side: Int) -> Unit) {
+internal fun ImageCropDialog(
+    source: Bitmap,
+    shape: androidx.compose.ui.graphics.Shape,
+    onDismiss: () -> Unit,
+    onConfirm: (left: Int, top: Int, side: Int) -> Unit
+) {
     val image = remember(source) { source.asImageBitmap() }
     var frame by remember { mutableStateOf(0f) }
     var zoom by remember { mutableStateOf(1f) }
@@ -581,13 +591,7 @@ private fun DotImageCropDialog(source: Bitmap, onDismiss: () -> Unit, onConfirm:
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f)
-                    .clip(
-                        when (AppSettings.bubbleShape) {
-                            BubbleShape.CIRCLE -> CircleShape
-                            BubbleShape.ROUNDED -> RoundedCornerShape(28)
-                            BubbleShape.SQUARE -> RoundedCornerShape(8)
-                        }
-                    )
+                    .clip(shape)
                     .pointerInput(source) {
                         detectTransformGestures { _, pan, gestureZoom, _ ->
                             zoom = (zoom * gestureZoom).coerceIn(1f, 6f)

@@ -93,6 +93,7 @@ class RoutineRepository private constructor(context: Context) {
 
     fun delete(id: String) {
         _routines.value = _routines.value.filterNot { it.id == id }
+        RoutineImages.remove(appContext, id)
         persistRoutines()
     }
 

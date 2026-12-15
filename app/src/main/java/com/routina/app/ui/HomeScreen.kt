@@ -104,6 +104,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -1038,12 +1040,22 @@ private fun RoutineListRow(
                     DeleteBadge(routineName = routine.name, onDelete = onDelete)
                 }
             } else {
-                Box(
-                    modifier = Modifier
-                        .size(14.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(accent.copy(alpha = if (routine.enabled) 1f else 0.4f))
+                val image = com.routina.app.data.RoutineImages.get(routine.id)
+                if (image != null) {
+                    androidx.compose.foundation.Image(
+                    bitmap = image.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    modifier = Modifier.size(28.dp).clip(RoundedCornerShape(6.dp)).alpha(if (routine.enabled) 1f else 0.4f)
                 )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(accent.copy(alpha = if (routine.enabled) 1f else 0.4f))
+                    )
+                }
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(

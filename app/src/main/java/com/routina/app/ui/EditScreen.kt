@@ -11,6 +11,9 @@ import android.service.quicksettings.TileService
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.ui.graphics.asImageBitmap
+import com.routina.app.data.AppSettings
+import com.routina.app.data.RoutineImages
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -245,6 +248,7 @@ fun EditScreen(
     // 刪除／複製／方塊顏色都收於右上「⋯」溢位選單，離開返回鍵的相鄰區，杜絕誤觸
     var showMenu by rememberSaveable { mutableStateOf(false) }
     var showColorPicker by rememberSaveable { mutableStateOf(false) }
+    var cropSource by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var showTriggerLimit by rememberSaveable { mutableStateOf(false) }
     var showConstraints by rememberSaveable { mutableStateOf(false) }
     var showExitConfirm by rememberSaveable { mutableStateOf(false) }
@@ -386,7 +390,7 @@ fun EditScreen(
                             onDismissRequest = { showMenu = false }
                         ) {
                             DropdownMenuItem(
-                                text = { Text("方塊顏色") },
+                                text = { Text("方塊顏色／圖片") },
                                 leadingIcon = {
                                     Icon(Icons.Filled.Palette, contentDescription = null)
                                 },
@@ -535,7 +539,16 @@ fun EditScreen(
                         .clip(RoundedCornerShape(10.dp))
                         .background(routineAccent(draft))
                         .clickable { showColorPicker = true }
-                )
+                ) {
+                    RoutineImages.get(draft.id)?.let { image ->
+                        androidx.compose.foundation.Image(
+                        bitmap = image.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.size(44.dp)
+                    )
+                    }
+                }
                 OutlinedTextField(
                     value = draft.name,
                     onValueChange = { draft = draft.copy(name = it) },
@@ -947,15 +960,39 @@ fun EditScreen(
         }
     }
 
+    val pickBlockImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) cropSource = AppSettings.loadImage(context, uri)
+    }
+    cropSource?.let { source ->
+        ImageCropDialog(
+            source = source,
+            shape = RoundedCornerShape(16),
+            onDismiss = { cropSource = null },
+            onConfirm = { left, top, side ->
+                RoutineImages.set(context, draft.id, source, left, top, side)
+                cropSource = null
+            }
+        )
+    }
+
     if (showColorPicker) {
         AlertDialog(
             onDismissRequest = { showColorPicker = false },
-            title = { Text("方塊顏色") },
+            title = { Text("方塊顏色／圖片") },
             text = {
-                ColorPickerRow(
-                    selected = draft.color,
-                    onSelect = { draft = draft.copy(color = it) }
-                )
+                Column {
+                    ColorPickerRow(
+                        selected = draft.color,
+                        onSelect = { draft = draft.copy(color = it) }
+                    )
+                    // 有圖片時圖片蓋過顏色
+                    Row {
+                        TextButton(onClick = { pickBlockImage.launch("image/*") }) { Text("選圖片") }
+                        if (RoutineImages.get(draft.id) != null) {
+                            TextButton(onClick = { RoutineImages.remove(context, draft.id) }) { Text("移除圖片") }
+                        }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = { showColorPicker = false }) { Text("完成") }

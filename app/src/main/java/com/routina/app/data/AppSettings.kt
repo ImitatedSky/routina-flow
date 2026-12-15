@@ -155,11 +155,7 @@ object AppSettings {
      * 並切到圖片圖示；存不了回 false
      */
     fun setBubbleImage(context: Context, source: Bitmap, left: Int, top: Int, side: Int): Boolean {
-        val size = side.coerceIn(1, minOf(source.width, source.height))
-        val x = left.coerceIn(0, source.width - size)
-        val y = top.coerceIn(0, source.height - size)
-        val square = Bitmap.createBitmap(source, x, y, size, size)
-        val image = Bitmap.createScaledBitmap(square, IMAGE_PX, IMAGE_PX, true)
+        val image = cropSquare(source, left, top, side)
         val saved = runCatching {
             imageFile(context).outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }.getOrDefault(false)
@@ -167,6 +163,15 @@ object AppSettings {
         bubbleImage = image
         setBubbleIcon(context, BubbleIcon.IMAGE)
         return true
+    }
+
+    /** 裁出左上角在 ([left], [top])、邊長 [side] 的正方形，縮成存檔用的大小 */
+    fun cropSquare(source: Bitmap, left: Int, top: Int, side: Int): Bitmap {
+        val size = side.coerceIn(1, minOf(source.width, source.height))
+        val x = left.coerceIn(0, source.width - size)
+        val y = top.coerceIn(0, source.height - size)
+        val square = Bitmap.createBitmap(source, x, y, size, size)
+        return Bitmap.createScaledBitmap(square, IMAGE_PX, IMAGE_PX, true)
     }
 
     private fun imageFile(context: Context) = File(context.applicationContext.filesDir, "dot_icon.png")

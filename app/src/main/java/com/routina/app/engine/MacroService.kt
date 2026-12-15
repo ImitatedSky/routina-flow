@@ -36,7 +36,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.compose.ui.graphics.toArgb
 import com.routina.app.data.AppSettings
+import com.routina.app.data.RoutineImages
+import com.routina.app.ui.theme.routineAccent
 import com.routina.app.data.RoutineRepository
 import com.routina.app.model.Action
 import com.routina.app.model.MacroStroke
@@ -262,7 +265,7 @@ class MacroService : AccessibilityService() {
         val macros = RoutineRepository.get(this).routines.value.filter { macroOf(it) != null }
         if (macros.isEmpty()) return toast("還沒有錄製的操作")
         val items = macros.map {
-            BubbleMenuView.Item(it.name.ifBlank { "未命名" }, MacroUi.SLATE, BubbleMenuView.Icon.PLAY)
+            blockItem(it, BubbleMenuView.Icon.PLAY)
         }
         showFan(items, bars = AppSettings.macroTextList) { index -> panels.showRunPanel(macros[index].id) }
     }
@@ -272,10 +275,15 @@ class MacroService : AccessibilityService() {
         val routines = RoutineRepository.get(this).routines.value.filter { macroOf(it) == null }
         if (routines.isEmpty()) return toast("Flow 裡還沒有例行程序")
         val items = routines.map {
-            BubbleMenuView.Item(it.name.ifBlank { "未命名" }, MacroUi.SAGE, BubbleMenuView.Icon.LIST)
+            blockItem(it, BubbleMenuView.Icon.LIST)
         }
         showFan(items, bars = AppSettings.macroTextList) { index -> RunFromOutside.run(this, routines[index].id) }
     }
+
+    /** 清單裡的一顆／一條，底色或底圖跟 Flow 首頁那個程序的方塊一樣 */
+    private fun blockItem(routine: Routine, icon: BubbleMenuView.Icon) = BubbleMenuView.Item(
+        routine.name.ifBlank { "未命名" }, routineAccent(routine).toArgb(), icon, RoutineImages.get(routine.id)
+    )
 
     private fun showFan(items: List<BubbleMenuView.Item>, bars: Boolean = false, onPick: (Int) -> Unit) {
         // 用 Dot 實際畫在螢幕上的位置，不靠存下來的座標
