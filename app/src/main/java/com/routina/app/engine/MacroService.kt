@@ -230,7 +230,7 @@ class MacroService : AccessibilityService() {
 
     // ---------- 選單 ----------
 
-    /** 放射選單：釘在 Dot 的程序、所有錄製的清單、開始錄製 */
+    /** 放射選單：錄製、操作、程序、Flow */
     private fun openRadial() {
         if (menu != null || bubble == null) return
         // 第一次先講怎麼用，看完才開選單
@@ -246,20 +246,37 @@ class MacroService : AccessibilityService() {
             BubbleMenuView.Item("程序", MacroUi.SAGE, BubbleMenuView.Icon.LIST),
             BubbleMenuView.Item("Flow", MacroUi.YELLOW_DEEP, BubbleMenuView.Icon.APP)
         )
+        showFan(items) { index ->
+            when (items[index].icon) {
+                BubbleMenuView.Icon.RECORD -> startRecording()
+                BubbleMenuView.Icon.PLAY -> openMacroWheel()
+                BubbleMenuView.Icon.LIST -> panels.showRoutineList()
+                BubbleMenuView.Icon.APP -> openApp()
+            }
+        }
+    }
+
+    /** 錄好的操作排成第二層扇形，超過四個就是可以循環轉的轉盤；點一顆進執行設定 */
+    internal fun openMacroWheel() {
+        closeMenu()
+        val macros = RoutineRepository.get(this).routines.value.filter { macroOf(it) != null }
+        if (macros.isEmpty()) return toast("還沒有錄製的操作")
+        val items = macros.map {
+            BubbleMenuView.Item(it.name.ifBlank { "未命名" }, MacroUi.SLATE, BubbleMenuView.Icon.PLAY)
+        }
+        showFan(items) { index -> panels.showRunPanel(macros[index].id) }
+    }
+
+    private fun showFan(items: List<BubbleMenuView.Item>, onPick: (Int) -> Unit) {
         // 用 Dot 實際畫在螢幕上的位置，不靠存下來的座標
         val at = IntArray(2)
-        bubble?.getLocationOnScreen(at)
+        (bubble ?: return).getLocationOnScreen(at)
         val half = dp(AppSettings.bubbleSize) / 2f
         val view = BubbleMenuView(
             this, at[0] + half, at[1] + half, items,
             onPick = { index ->
                 closeMenu()
-                when (items[index].icon) {
-                    BubbleMenuView.Icon.RECORD -> startRecording()
-                    BubbleMenuView.Icon.PLAY -> panels.showMacroList()
-                    BubbleMenuView.Icon.LIST -> panels.showRoutineList()
-                    BubbleMenuView.Icon.APP -> openApp()
-                }
+                onPick(index)
             },
             onDismiss = { closeMenu() }
         )

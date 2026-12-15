@@ -45,17 +45,6 @@ internal class MacroPanels(private val host: MacroService) {
 
     // ---------- 清單 ----------
 
-    fun showMacroList() {
-        val macros = RoutineRepository.get(host).routines.value
-            .filter { MacroService.macroOf(it) != null }
-        val list = column()
-        if (macros.isEmpty()) list.addView(caption("還沒有錄製的操作"))
-        list.addView(GridPager(host, MacroUi.SLATE, macros.map { routine ->
-            routine.name.ifBlank { "未命名" } to { showRunPanel(routine.id) }
-        }))
-        list.addView(row("怎麼用？", MacroUi.MUTED) { showGuide() })
-        host.showCard(list)
-    }
 
     /** Flow 裡其他的例行程序：點一格就執行 */
     fun showRoutineList() {
@@ -74,7 +63,7 @@ internal class MacroPanels(private val host: MacroService) {
 
     // ---------- 說明 ----------
 
-    /** Dot 的手勢看不出來，第一次打開時先講一遍；之後從清單最下面還找得到 */
+    /** Dot 的手勢看不出來，第一次打開時先講一遍 */
     fun showGuide() {
         val list = column()
         list.addView(caption("Dot 怎麼用"))
@@ -82,7 +71,7 @@ internal class MacroPanels(private val host: MacroService) {
         list.addView(guideRow("拖曳", "換位置"))
         list.addView(caption("選單裡"))
         list.addView(guideRow("錄製", "把接下來的點擊和滑動錄下來"))
-        list.addView(guideRow("操作", "錄好的操作；點一格設定次數、循環、速度再開始"))
+        list.addView(guideRow("操作", "錄好的操作；點一顆設定次數、循環、速度再開始，超過四個上下滑著轉"))
         list.addView(guideRow("程序", "Flow 裡的例行程序；點一格就執行"))
         list.addView(guideRow("Flow", "打開 Routina Flow"))
         list.addView(caption("重播或錄製中，按音量下鍵隨時停止"))
@@ -143,7 +132,7 @@ internal class MacroPanels(private val host: MacroService) {
         list.addView(confirmRow("刪除", "再點一次確定刪除") {
             host.clearRunSettings(routineId)
             RoutineManager.delete(host, routineId)
-            showMacroList()
+            host.openMacroWheel()
         })
         host.showCard(list)
     }

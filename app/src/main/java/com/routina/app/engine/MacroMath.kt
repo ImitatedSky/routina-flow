@@ -54,3 +54,18 @@ fun MacroStroke.atSpeed(percent: Int): MacroStroke {
     val duration = if (durationMs <= TAP_MIN_MS) durationMs else max(TAP_MIN_MS, durationMs * 100 / percent)
     return copy(delayMs = delayMs * 100 / percent, durationMs = duration)
 }
+
+/**
+ * 轉盤上一顆離正中間幾格。[count] 是轉盤一圈有幾顆，會繞回 -count/2 到 count/2 之間；
+ * 0 表示不是轉盤，不繞。
+ */
+internal fun wheelOffset(raw: Float, count: Int): Float {
+    if (count <= 0) return raw
+    val wrapped = (raw + count / 2f).mod(count.toFloat())
+    return wrapped - count / 2f
+}
+
+/** 這一顆要畫多大：離中間 [middle] 格內是 1，往外一格剩一半（露出來提示還能轉），再往外就沒了 */
+internal fun wheelSize(offset: Float, middle: Float): Float =
+    (middle + 1.5f - kotlin.math.abs(offset)).coerceIn(0f, 1f)
+

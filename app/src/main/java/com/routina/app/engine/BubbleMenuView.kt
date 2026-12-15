@@ -17,10 +17,12 @@ import android.text.TextPaint
 import android.text.TextUtils
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.animation.OvershootInterpolator
 import com.routina.app.data.AppSettings
 import com.routina.app.data.BubbleIcon
 import com.routina.app.data.BubbleShape
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
@@ -99,6 +101,7 @@ class BubbleDrawable(private val lineWidth: Float) : Drawable() {
 
 /**
  * Dot 的放射選單：點 Dot 後，選項繞著它彈出來，再點一顆就選它，點別處關掉。
+ * 選項超過 [VISIBLE] 顆時變成轉盤：上下滑，選項沿著弧線循環轉。
  *
  * [anchorX]／[anchorY] 是 Dot 中心的螢幕座標。
  */
@@ -148,9 +151,21 @@ class BubbleMenuView(
             .build()
     }
 
-    private var targets: List<Pair<Float, Float>> = emptyList()
+    private val wheel = items.size > VISIBLE
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+    // 弧線上相鄰兩顆的距離：手指滑這麼遠，轉盤就轉一格
+    private val itemGap = ringR * Math.toRadians(STEP_DEGREES.toDouble()).toFloat()
+
+    /** 畫面上的一顆：第幾個選項、圓心、大小比例（轉到弧線兩端時縮小淡出） */
+    private class Spot(val index: Int, val x: Float, val y: Float, val size: Float)
+
     private var progress = 0f
     private var pressed = -1
+    private var scroll = 0f
+    private var downY = 0f
+    private var downScroll = 0f
+    private var dragging = false
+    private var snap: ValueAnimator? = null
 
     init {
         ValueAnimator.ofFloat(0f, 1f).apply {
@@ -164,32 +179,71 @@ class BubbleMenuView(
         }
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    /** 現在看得到的每一顆在哪裡 */
+    private fun spots(): List<Spot> {
+        val w = width.toFloat()
+        val h = height.toFloat()
         // 扇形朝螢幕內側開；Dot 太靠上下時把扇形的圓心往中間挪，選項才不會跑出螢幕
         val onRight = anchorX > w / 2f
         val centerY = if (h > 2 * (ringR + edge)) anchorY.coerceIn(ringR + edge, h - ringR - edge) else h / 2f
-        val step = min(38f, 160f / (items.size - 1).coerceAtLeast(1))
-        val first = -step * (items.size - 1) / 2
-        targets = items.indices.map { i ->
-            val degrees = first + step * i
+        val middle = (min(items.size, VISIBLE) - 1) / 2f
+        return items.indices.mapNotNull { i ->
+            // 離扇形正中間幾格；轉盤時繞一圈接回來
+            val offset = wheelOffset(i - scroll - middle, if (wheel) items.size else 0)
+            val size = wheelSize(offset, middle)
+            if (size <= 0f) return@mapNotNull null
+            val degrees = offset * STEP_DEGREES
             val angle = Math.toRadians((if (onRight) 180 - degrees else degrees).toDouble())
             val x = anchorX + ringR * cos(angle).toFloat()
             val y = centerY + ringR * sin(angle).toFloat()
-            x.coerceIn(edge, w - edge) to y.coerceIn(edge, h - edge)
+            Spot(i, x.coerceIn(edge, w - edge), y.coerceIn(edge, h - edge), size)
         }
     }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
-                pressed = targets.indexOfFirst { hypot(it.first - event.x, it.second - event.y) < itemR * 1.2f }
+            MotionEvent.ACTION_DOWN -> {
+                snap?.cancel()
+                downY = event.y
+                downScroll = scroll
+                dragging = false
+                pressed = hit(event)
                 invalidate()
             }
-            MotionEvent.ACTION_UP -> if (pressed >= 0) onPick(pressed) else onDismiss()
+            MotionEvent.ACTION_MOVE -> {
+                if (wheel && !dragging && abs(event.y - downY) > touchSlop) dragging = true
+                if (dragging) {
+                    pressed = -1
+                    scroll = downScroll - (event.y - downY) / itemGap
+                } else {
+                    pressed = hit(event)
+                }
+                invalidate()
+            }
+            MotionEvent.ACTION_UP -> when {
+                dragging -> snapToItem()
+                pressed >= 0 -> onPick(pressed)
+                else -> onDismiss()
+            }
             MotionEvent.ACTION_CANCEL -> onDismiss()
         }
         return true
+    }
+
+    private fun hit(event: MotionEvent): Int =
+        spots().firstOrNull { it.size > 0.8f && hypot(it.x - event.x, it.y - event.y) < itemR * 1.2f }?.index ?: -1
+
+    /** 放開後轉到最近的整格 */
+    private fun snapToItem() {
+        snap = ValueAnimator.ofFloat(scroll, Math.round(scroll).toFloat()).apply {
+            duration = 150
+            addUpdateListener {
+                scroll = it.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -199,14 +253,15 @@ class BubbleMenuView(
             (anchorX + bubbleR).toInt(), (anchorY + bubbleR).toInt()
         )
         bubble.draw(canvas)
-        targets.forEachIndexed { i, (tx, ty) ->
-            val x = anchorX + (tx - anchorX) * progress
-            val y = anchorY + (ty - anchorY) * progress
-            val r = itemR * (if (i == pressed) 1.12f else 1f) * progress.coerceIn(0f, 1f)
+        spots().forEach { spot ->
+            val i = spot.index
+            val x = anchorX + (spot.x - anchorX) * progress
+            val y = anchorY + (spot.y - anchorY) * progress
+            val r = itemR * (if (i == pressed) 1.12f else 1f) * progress.coerceIn(0f, 1f) * spot.size
             fill.color = items[i].color
             canvas.drawCircle(x, y, r, fill)
             if (i == pressed) canvas.drawCircle(x, y, r, ring)
-            if (progress > 0.6f) {
+            if (progress > 0.6f && spot.size > 0.8f) {
                 drawIcon(canvas, items[i].icon, x, y - 9 * scale)
                 val label = labels[i]
                 canvas.save()
@@ -252,5 +307,11 @@ class BubbleMenuView(
                 canvas.drawCircle(cx, cy, s * 0.3f, iconPaint)
             }
         }
+    }
+
+    companion object {
+        /** 弧線上同時完整看得到幾顆 */
+        const val VISIBLE = 4
+        private const val STEP_DEGREES = 38f
     }
 }
