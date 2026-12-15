@@ -15,6 +15,7 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.graphics.Point
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -81,7 +82,6 @@ class MacroService : AccessibilityService() {
     private val panels by lazy { MacroPanels(this) }
 
     private var bubble: View? = null
-    private var bubbleParams: WindowManager.LayoutParams? = null
     private var menu: View? = null
     private var recorder: RecorderView? = null
     private var pill: View? = null
@@ -221,7 +221,6 @@ class MacroService : AccessibilityService() {
         }
         if (addView(view, params)) {
             bubble = view
-            bubbleParams = params
         }
     }
 
@@ -233,8 +232,7 @@ class MacroService : AccessibilityService() {
 
     /** 放射選單：釘在小白點的程序、所有錄製的清單、開始錄製 */
     private fun openRadial() {
-        val params = bubbleParams
-        if (menu != null || params == null) return
+        if (menu != null || bubble == null) return
         // 第一次先講怎麼用，看完才開選單
         if (!prefs.getBoolean(KEY_GUIDE_SEEN, false)) {
             prefs.edit().putBoolean(KEY_GUIDE_SEEN, true).apply()
@@ -248,9 +246,12 @@ class MacroService : AccessibilityService() {
             BubbleMenuView.Item("程序", MacroUi.SAGE, BubbleMenuView.Icon.LIST),
             BubbleMenuView.Item("Flow", MacroUi.YELLOW_DEEP, BubbleMenuView.Icon.APP)
         )
+        // 用小白點實際畫在螢幕上的位置，不靠存下來的座標
+        val at = IntArray(2)
+        bubble?.getLocationOnScreen(at)
         val half = dp(AppSettings.bubbleSize) / 2f
         val view = BubbleMenuView(
-            this, params.x + half, params.y + half, items,
+            this, at[0] + half, at[1] + half, items,
             onPick = { index ->
                 closeMenu()
                 when (items[index].icon) {
@@ -733,7 +734,15 @@ class MacroService : AccessibilityService() {
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
         PixelFormat.TRANSLUCENT
-    ).apply { gravity = Gravity.TOP or Gravity.START }
+    ).apply {
+        gravity = Gravity.TOP or Gravity.START
+        // 有瀏海／挖孔的螢幕預設會把視窗推離瀏海，座標就跟 rawX／rawY 對不上
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+    }
 
     private fun addView(view: View, params: WindowManager.LayoutParams): Boolean =
         runCatching { wm.addView(view, params) }.isSuccess
