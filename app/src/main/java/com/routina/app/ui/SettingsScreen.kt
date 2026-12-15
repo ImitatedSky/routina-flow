@@ -57,6 +57,20 @@ import com.routina.app.data.RoutineRepository
 import com.routina.app.data.ThemeMode
 import com.routina.app.engine.MacroService
 import com.routina.app.engine.NfcDispatch
+import android.graphics.Bitmap
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /**
@@ -72,8 +86,20 @@ fun SettingsScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    // 選好圖先進裁切畫面，挑要用圖片的哪一塊
+    var cropSource by remember { mutableStateOf<Bitmap?>(null) }
     val pickDotImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null && AppSettings.setBubbleImage(context, uri)) MacroService.instance?.restyleBubble()
+        if (uri != null) cropSource = AppSettings.loadImage(context, uri)
+    }
+    cropSource?.let { source ->
+        DotImageCropDialog(
+            source = source,
+            onDismiss = { cropSource = null },
+            onConfirm = { left, top, side ->
+                if (AppSettings.setBubbleImage(context, source, left, top, side)) MacroService.instance?.restyleBubble()
+                cropSource = null
+            }
+        )
     }
     val routines by viewModel.routines.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -526,3 +552,65 @@ private fun importedSummary(routineCount: Int, extras: RoutineBackup?): String =
         if (it.settings != null) add("偏好設定")
     }
 }.joinToString("、", prefix = "已匯入 ")
+
+/** 裁切畫面：框框就是 Dot 的形狀，拖曳移動圖片、兩指縮放，框裡看到的就是 Dot 會顯示的 */
+@Composable
+private fun DotImageCropDialog(source: Bitmap, onDismiss: () -> Unit, onConfirm: (left: Int, top: Int, side: Int) -> Unit) {
+    val image = remember(source) { source.asImageBitmap() }
+    var frame by remember { mutableStateOf(0f) }
+    var zoom by remember { mutableStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    // 圖片鋪滿框時的倍率；再乘上使用者放大的倍率
+    val scale = if (frame > 0f) frame / minOf(source.width, source.height) * zoom else 1f
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(onClick = {
+                val side = frame / scale
+                onConfirm(
+                    ((source.width * scale - frame) / 2 - offset.x).div(scale).roundToInt(),
+                    ((source.height * scale - frame) / 2 - offset.y).div(scale).roundToInt(),
+                    side.roundToInt()
+                )
+            }) { Text("使用") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        text = {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(
+                        when (AppSettings.bubbleShape) {
+                            BubbleShape.CIRCLE -> CircleShape
+                            BubbleShape.ROUNDED -> RoundedCornerShape(28)
+                            BubbleShape.SQUARE -> RoundedCornerShape(8)
+                        }
+                    )
+                    .pointerInput(source) {
+                        detectTransformGestures { _, pan, gestureZoom, _ ->
+                            zoom = (zoom * gestureZoom).coerceIn(1f, 6f)
+                            val s = size.width.toFloat() / minOf(source.width, source.height) * zoom
+                            // 圖片邊緣不能拖進框裡，框裡永遠是滿的
+                            val maxX = (source.width * s - size.width) / 2
+                            val maxY = (source.height * s - size.height) / 2
+                            offset = Offset(
+                                (offset.x + pan.x).coerceIn(-maxX, maxX),
+                                (offset.y + pan.y).coerceIn(-maxY, maxY)
+                            )
+                        }
+                    }
+            ) {
+                frame = size.width
+                val w = source.width * scale
+                val h = source.height * scale
+                drawImage(
+                    image,
+                    dstOffset = IntOffset(((size.width - w) / 2 + offset.x).roundToInt(), ((size.height - h) / 2 + offset.y).roundToInt()),
+                    dstSize = IntSize(w.roundToInt(), h.roundToInt())
+                )
+            }
+        }
+    )
+}

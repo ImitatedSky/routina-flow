@@ -19,6 +19,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.animation.OvershootInterpolator
+import androidx.core.graphics.ColorUtils
 import com.routina.app.data.AppSettings
 import com.routina.app.data.BubbleIcon
 import com.routina.app.data.BubbleShape
@@ -113,7 +114,7 @@ class BubbleDrawable(private val lineWidth: Float) : Drawable() {
  * 選項比一次看得到的多時變成轉盤：上下滑，選項循環轉。
  *
  * [anchorX]／[anchorY] 是 Dot 中心的螢幕座標。[bars] 是文字條樣式：
- * 選項畫成一條一條的長條、上下疊著繞過 Dot，名字長也看得完。
+ * 選項畫成一條一條的長條上下疊著，正中間那條亮色凸出來，名字長也看得完。
  */
 @SuppressLint("ViewConstructor")
 class BubbleMenuView(
@@ -137,9 +138,9 @@ class BubbleMenuView(
     private val itemR = 32 * scale
     private val ringR = 122 * scale
     private val edge = itemR + 8 * scale
-    private val barW = min(240 * scale, resources.displayMetrics.widthPixels * 0.64f)
+    private val barW = min(250 * scale, resources.displayMetrics.widthPixels * 0.68f)
     private val barH = 46 * scale
-    private val rowH = barH + 8 * scale
+    private val rowH = barH + 10 * scale
     private val barRect = RectF()
     // 一次完整看得到幾個；文字條取單數，正中間剛好有一條
     private val visible = if (bars) 5 else 4
@@ -174,7 +175,7 @@ class BubbleMenuView(
     private val itemGap = if (bars) rowH else ringR * Math.toRadians(STEP_DEGREES.toDouble()).toFloat()
 
     /** 畫面上的一顆：第幾個選項、圓心、大小比例（轉到弧線兩端時縮小淡出） */
-    private class Spot(val index: Int, val x: Float, val y: Float, val size: Float)
+    private class Spot(val index: Int, val x: Float, val y: Float, val size: Float, val offset: Float = 0f)
 
     private var progress = 0f
     private var pressed = -1
@@ -210,13 +211,10 @@ class BubbleMenuView(
             val size = wheelSize(offset, middle)
             if (size <= 0f) return@mapNotNull null
             if (bars) {
-                // 一條一條上下疊；靠 Dot 那一端沿著橢圓退開，中間幾條剛好繞過 Dot
+                // 一條一條上下疊，左右位置畫的時候才算（見 barBounds）
                 val reach = (middle + 1.6f) * rowH
                 val stackY = if (h > 2 * reach) anchorY.coerceIn(reach, h - reach) else h / 2f
-                val dy = offset * rowH
-                val clear = (bubbleR + 30 * scale) * sqrt((1 - (dy / reach) * (dy / reach)).coerceAtLeast(0f))
-                val x = if (onRight) anchorX - clear - barW / 2 else anchorX + clear + barW / 2
-                return@mapNotNull Spot(i, x.coerceIn(barW / 2, (w - barW / 2).coerceAtLeast(barW / 2)), stackY + dy, size)
+                return@mapNotNull Spot(i, 0f, stackY + offset * rowH, size, offset)
             }
             val degrees = offset * STEP_DEGREES
             val angle = Math.toRadians((if (onRight) 180 - degrees else degrees).toDouble())
@@ -260,7 +258,8 @@ class BubbleMenuView(
     private fun hit(event: MotionEvent): Int =
         spots().firstOrNull {
             it.size > 0.8f && if (bars) {
-                abs(it.x - event.x) < barW / 2 && abs(it.y - event.y) < rowH / 2
+                barBounds(it, it.y)
+                event.x in barRect.left..barRect.right && abs(it.y - event.y) < rowH / 2
             } else {
                 hypot(it.x - event.x, it.y - event.y) < itemR * 1.2f
             }
@@ -308,18 +307,47 @@ class BubbleMenuView(
         }
     }
 
+    /** 這一條有多靠近正中間：1＝正中間（選曲的那一條），往外一格就是 0 */
+    private fun focus(spot: Spot) = (1 - abs(spot.offset)).coerceIn(0f, 1f)
+
+    /**
+     * 算出一條文字條的範圍放進 [barRect]。朝螢幕內側那一端排成弧線，正中間最凸出來；
+     * 靠 Dot 那一端，跟 Dot 同高的停在 Dot 前面，其他的直接延伸出螢幕邊。
+     */
+    private fun barBounds(spot: Spot, y: Float) {
+        val grow = progress.coerceIn(0f, 1f)
+        val halfH = barH / 2 * spot.size * (1 + 0.12f * focus(spot))
+        val gap = bubbleR + 10 * scale
+        // 0＝會撞到 Dot，要停在它前面；1＝上下錯開了，可以伸出螢幕
+        val pass = ((abs(y - anchorY) - bubbleR - barH / 2) / (16 * scale)).coerceIn(0f, 1f)
+        val near = (gap + (-(bubbleR + barH) - gap) * pass) * grow
+        val far = (gap + barW - 14 * scale * spot.offset * spot.offset) * grow
+        if (anchorX > width / 2f) {
+            barRect.set(anchorX - far, y - halfH, anchorX - near, y + halfH)
+        } else {
+            barRect.set(anchorX + near, y - halfH, anchorX + far, y + halfH)
+        }
+    }
+
     private fun drawBar(canvas: Canvas, spot: Spot, x: Float, y: Float) {
-        val grow = progress.coerceIn(0f, 1f) * spot.size
-        val halfW = barW / 2 * grow
-        val halfH = barH / 2 * grow
-        barRect.set(x - halfW, y - halfH, x + halfW, y + halfH)
-        fill.color = items[spot.index].color
-        canvas.drawRoundRect(barRect, halfH, halfH, fill)
-        if (spot.index == pressed) canvas.drawRoundRect(barRect, halfH, halfH, ring)
+        barBounds(spot, y)
+        if (barRect.width() <= 0f) return
+        val focus = focus(spot)
+        val corner = 14 * scale * spot.size
+        // 正中間那條是亮的，越往外越暗；不用半透明，底下的畫面才不會透上來
+        val dim = ColorUtils.blendARGB(items[spot.index].color, MacroUi.INK, 0.22f * abs(spot.offset).coerceAtMost(3f))
+        fill.color = ColorUtils.blendARGB(dim, MacroUi.CREAM, focus)
+        canvas.drawRoundRect(barRect, corner, corner, fill)
+        if (spot.index == pressed) {
+            ring.color = MacroUi.TERRA
+            canvas.drawRoundRect(barRect, corner, corner, ring)
+        }
         if (progress > 0.6f && spot.size > 0.8f) {
             val label = labels[spot.index]
+            text.color = ColorUtils.blendARGB(Color.WHITE, MacroUi.INK, focus)
             canvas.save()
-            canvas.translate(x - label.width / 2f, y - label.height / 2f)
+            canvas.clipRect(barRect)
+            canvas.translate(barRect.left.coerceAtLeast(0f) + 18 * scale, y - label.height / 2f)
             label.draw(canvas)
             canvas.restore()
         }

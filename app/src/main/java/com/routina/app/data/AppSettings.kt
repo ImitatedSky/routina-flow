@@ -136,20 +136,29 @@ object AppSettings {
         edit(context) { putString(KEY_BUBBLE_ICON, icon.name) }
     }
 
-    /** 把選的圖片裁成正方形、縮小存進 App 自己的資料夾，並切到圖片圖示；讀不了回 false */
-    fun setBubbleImage(context: Context, uri: Uri): Boolean {
+    /** 讀使用者選的圖片給裁切畫面用；讀不了回 null */
+    fun loadImage(context: Context, uri: Uri): Bitmap? {
         val resolver = context.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         runCatching { resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } }
-        // 先粗略縮小再讀，大照片才不會吃光記憶體
+        // 先粗略縮小再讀，大照片才不會吃光記憶體；留一點解析度給放大裁切
         var sample = 1
-        while (minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= IMAGE_PX) sample *= 2
+        while (minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= IMAGE_PX * 3) sample *= 2
         val options = BitmapFactory.Options().apply { inSampleSize = sample }
-        val source = runCatching {
+        return runCatching {
             resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
-        }.getOrNull() ?: return false
-        val side = minOf(source.width, source.height)
-        val square = Bitmap.createBitmap(source, (source.width - side) / 2, (source.height - side) / 2, side, side)
+        }.getOrNull()
+    }
+
+    /**
+     * 從 [source] 裁出左上角在 ([left], [top])、邊長 [side] 的正方形，縮小存進 App 自己的資料夾，
+     * 並切到圖片圖示；存不了回 false
+     */
+    fun setBubbleImage(context: Context, source: Bitmap, left: Int, top: Int, side: Int): Boolean {
+        val size = side.coerceIn(1, minOf(source.width, source.height))
+        val x = left.coerceIn(0, source.width - size)
+        val y = top.coerceIn(0, source.height - size)
+        val square = Bitmap.createBitmap(source, x, y, size, size)
         val image = Bitmap.createScaledBitmap(square, IMAGE_PX, IMAGE_PX, true)
         val saved = runCatching {
             imageFile(context).outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
