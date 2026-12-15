@@ -262,21 +262,22 @@ class MacroService : AccessibilityService() {
             panels.showGuide()
             return null
         }
-        val pinned = RoutineRepository.get(this).routines.value.filter { it.inBubble }.take(MAX_PINNED)
-        val items = pinned.map {
-            BubbleMenuView.Item(it.name.ifBlank { "未命名" }, MacroUi.SLATE, BubbleMenuView.Icon.PLAY)
-        } +
-            BubbleMenuView.Item("清單", MacroUi.SAGE, BubbleMenuView.Icon.LIST) +
+        // 選項固定就這幾顆，不隨錄製的數量變多：上次跑的那筆（有才出現）、清單、錄製
+        val last = prefs.getString(KEY_LAST, null)?.let { routine(it) }?.takeIf { macroOf(it) != null }
+        val items = listOfNotNull(
+            last?.let { BubbleMenuView.Item(it.name.ifBlank { "未命名" }, MacroUi.SLATE, BubbleMenuView.Icon.PLAY) },
+            BubbleMenuView.Item("清單", MacroUi.SAGE, BubbleMenuView.Icon.LIST),
             BubbleMenuView.Item("錄製", MacroUi.TERRA, BubbleMenuView.Icon.RECORD)
+        )
         val half = dp(BUBBLE_DP) / 2f
         val view = BubbleMenuView(
             this, params.x + half, params.y + half, items,
             onPick = { index ->
                 closeMenu()
-                when {
-                    index < pinned.size -> runPinned(pinned[index])
-                    index == pinned.size -> panels.showMacroList()
-                    else -> startRecording()
+                when (items[index].icon) {
+                    BubbleMenuView.Icon.PLAY -> last?.let { startMacro(it) }
+                    BubbleMenuView.Icon.LIST -> panels.showMacroList()
+                    BubbleMenuView.Icon.RECORD -> startRecording()
                 }
             },
             onDismiss = { closeMenu() }
@@ -291,10 +292,6 @@ class MacroService : AccessibilityService() {
     internal fun openMenu() {
         closeMenu()
         openRadial()
-    }
-
-    private fun runPinned(routine: Routine) {
-        if (macroOf(routine) != null) startMacro(routine) else RunFromOutside.run(this, routine.id)
     }
 
     /** 用一張置中的卡片當選單；[marker] 是要在螢幕上標出來的位置，卡片會避開它 */
@@ -514,12 +511,10 @@ class MacroService : AccessibilityService() {
             toast("沒有錄到任何操作")
             return
         }
-        val pinned = RoutineRepository.get(this).routines.value.count { it.inBubble }
         val routine = Routine(
             name = nextMacroName(),
             trigger = Trigger.Manual,
-            actions = listOf(Action.ReplayGestures(root.strokes.toList(), root.size.first, root.size.second)),
-            inBubble = pinned < MAX_PINNED
+            actions = listOf(Action.ReplayGestures(root.strokes.toList(), root.size.first, root.size.second))
         )
         RoutineManager.save(this, routine)
         panels.showRename(routine.id)
@@ -540,6 +535,7 @@ class MacroService : AccessibilityService() {
     /** 從小白點執行：用這支操作存好的次數、間隔、速度，先倒數再開始 */
     internal fun startMacro(routine: Routine) {
         val action = macroOf(routine) ?: return
+        prefs.edit().putString(KEY_LAST, routine.id).apply()
         scope.launch {
             try {
                 play(action, runSettings(routine.id), countdown = true)
@@ -779,15 +775,13 @@ class MacroService : AccessibilityService() {
         var instance by mutableStateOf<MacroService?>(null)
             private set
 
-        /** 放射選單最多放幾個釘選的程序；再多選項會擠在一起 */
-        const val MAX_PINNED = 4
-
         private const val PREFS = "routina_bubble"
         private const val KEY_X = "x"
         private const val KEY_Y = "y"
         private const val KEY_TIMES = "times_"
         private const val KEY_GAP = "gap_"
         private const val KEY_SPEED = "speed_"
+        private const val KEY_LAST = "last_macro"
         private const val KEY_GUIDE_SEEN = "guide_seen"
         private const val KEY_RECORD_HINTS = "record_hints"
         private const val HINT_MS = 3500L

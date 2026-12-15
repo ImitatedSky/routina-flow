@@ -63,7 +63,7 @@ internal class MacroPanels(private val host: MacroService) {
         list.addView(guideRow("直接拖", "換位置"))
         list.addView(caption("選單裡"))
         list.addView(guideRow("● 錄製", "把接下來的點擊和滑動錄下來"))
-        list.addView(guideRow("▶ 名字", "馬上重播這筆操作"))
+        list.addView(guideRow("▶ 名字", "再跑一次上次執行的那筆"))
         list.addView(guideRow("☰ 清單", "所有操作；設定次數、循環、速度，改步驟"))
         list.addView(caption("重播或錄製中，按音量下鍵隨時停止"))
         list.addView(block("知道了", MacroUi.SAGE) { host.openMenu() })
@@ -120,23 +120,12 @@ internal class MacroPanels(private val host: MacroService) {
         })
         val steps = action.strokes
         list.addView(row("步驟　${steps.size} 步・${seconds(steps.totalMs())} 秒　›") { showSteps(routineId) })
-        list.addView(row(check(routine.inBubble, "釘在小白點")) { togglePin(routine) })
         list.addView(confirmRow("刪除", "再點一次確定刪除") {
             host.clearRunSettings(routineId)
             RoutineManager.delete(host, routineId)
             showMacroList()
         })
         host.showCard(list)
-    }
-
-    private fun togglePin(routine: Routine) {
-        val pinned = RoutineRepository.get(host).routines.value.count { it.inBubble }
-        if (!routine.inBubble && pinned >= MacroService.MAX_PINNED) {
-            host.toast("小白點最多釘 ${MacroService.MAX_PINNED} 個")
-            return
-        }
-        RoutineManager.save(host, routine.copy(inBubble = !routine.inBubble))
-        showRunPanel(routine.id)
     }
 
     // ---------- 步驟 ----------
