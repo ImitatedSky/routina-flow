@@ -92,7 +92,7 @@ object AppSettings {
         themeMode = runCatching { ThemeMode.valueOf(p.getString(KEY_THEME, null) ?: "") }
             .getOrDefault(ThemeMode.SYSTEM)
         runToast = p.getBoolean(KEY_RUN_TOAST, true)
-        logLimit = p.getInt(KEY_LOG_LIMIT, DEFAULT_LOG_LIMIT)
+        logLimit = p.getInt(KEY_LOG_LIMIT, DEFAULT_LOG_LIMIT).takeIf { it in LOG_LIMIT_CHOICES } ?: DEFAULT_LOG_LIMIT
         bubbleEnabled = p.getBoolean(KEY_BUBBLE, true)
         bubbleShape = runCatching { BubbleShape.valueOf(p.getString(KEY_BUBBLE_SHAPE, null) ?: "") }
             .getOrDefault(BubbleShape.CIRCLE)
@@ -117,6 +117,8 @@ object AppSettings {
     }
 
     fun setLogLimit(context: Context, limit: Int) {
+        // 備份檔裡的值可能被改過；不在選項裡的（例如負數）會讓寫紀錄時出錯
+        if (limit !in LOG_LIMIT_CHOICES) return
         logLimit = limit
         edit(context) { putInt(KEY_LOG_LIMIT, limit) }
     }

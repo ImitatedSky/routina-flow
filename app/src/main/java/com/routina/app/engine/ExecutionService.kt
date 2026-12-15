@@ -104,7 +104,6 @@ class ExecutionService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        latestStartId = startId
         // onCreate 沒進得了前景就再試一次（例如剛好卡在背景啟動限制的邊緣）
         if (!inForeground) inForeground = startForegroundSafely()
 
@@ -116,7 +115,10 @@ class ExecutionService : Service() {
         val source = parseSource(intent.getStringExtra(EXTRA_SOURCE))
         val triggerContext = readTriggerContext(intent.getBundleExtra(EXTRA_TRIGGER))
 
-        synchronized(queue) { queue.addLast(Pending(routineId, source, triggerContext)) }
+        synchronized(queue) {
+            latestStartId = startId
+            queue.addLast(Pending(routineId, source, triggerContext))
+        }
         drain()
         // 不要 START_STICKY：服務被系統殺掉後重啟一個空 intent 沒有任何意義
         return START_NOT_STICKY
@@ -139,17 +141,19 @@ class ExecutionService : Service() {
         // 工作仍由未被取消的 scope 在背景做完（等待動作被跳過並於紀錄註明）。
         if (!inForeground) stopSelf()
         scope.launch {
+            var stopId = 0
             while (true) {
                 val next = synchronized(queue) {
                     queue.removeFirstOrNull() ?: run {
                         draining = false
+                        // 在同一把鎖裡記下「做到哪一次啟動」；之後才進來的啟動編號比較新，停止會被忽略
+                        stopId = latestStartId
                         null
                     }
                 } ?: break
                 runCatching { runOne(next) }
             }
-            // 期間若有新的 onStartCommand 進來，latestStartId 已更新 → 這次停止會被忽略
-            if (inForeground) stopSelf(latestStartId)
+            if (inForeground) stopSelf(stopId)
         }
     }
 

@@ -19,9 +19,8 @@ object RoutineImages {
 
     fun get(routineId: String): Bitmap? = images[routineId]
 
-    /** 從 [source] 裁出正方形存起來；存不了回 false */
-    fun set(context: Context, routineId: String, source: Bitmap, left: Int, top: Int, side: Int): Boolean {
-        val image = AppSettings.cropSquare(source, left, top, side)
+    /** 把裁好的 [image] 存起來；存不了回 false */
+    fun set(context: Context, routineId: String, image: Bitmap): Boolean {
         val saved = runCatching {
             dir(context).mkdirs()
             file(context, routineId).outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }

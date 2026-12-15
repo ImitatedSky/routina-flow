@@ -30,6 +30,7 @@ import com.routina.app.data.RoutineBackup
 import com.routina.app.data.AppSettings
 import com.routina.app.data.RoutineRepository
 import com.routina.app.engine.RoutineManager
+import com.routina.app.model.Action
 import com.routina.app.model.Routine
 import java.util.UUID
 
@@ -42,12 +43,22 @@ import java.util.UUID
  * [extras] 非 null 時一併還原 NFC 標籤、全域變數與偏好（格式 2 起的備份才有）。
  */
 fun applyImport(context: Context, routines: List<Routine>, extras: RoutineBackup? = null) {
-    for (routine in routines) {
+    // 「執行程序」積木記的是舊 id，要跟著換成新的，不然匯入後會找不到要執行的程序
+    val fresh = routines.map { UUID.randomUUID().toString() }
+    val newIds = routines.map { it.id }.zip(fresh).toMap()
+    routines.forEachIndexed { index, routine ->
         RoutineManager.save(
             context,
             routine.copy(
-                id = UUID.randomUUID().toString(),
-                createdAt = System.currentTimeMillis()
+                id = fresh[index],
+                createdAt = System.currentTimeMillis(),
+                actions = routine.actions.map { action ->
+                    if (action is Action.RunRoutine) {
+                        action.copy(routineId = newIds[action.routineId] ?: action.routineId)
+                    } else {
+                        action
+                    }
+                }
             )
         )
     }
@@ -76,6 +87,7 @@ fun applyImport(context: Context, routines: List<Routine>, extras: RoutineBackup
         AppSettings.setThemeMode(context, settings.themeMode)
         AppSettings.setRunToast(context, settings.runToast)
         AppSettings.setLogLimit(context, settings.logLimit)
+        repository.trimLogs()
     }
 }
 

@@ -40,10 +40,6 @@ internal fun roundedBg(color: Int, radius: Float) = GradientDrawable().apply {
  */
 internal class MacroPanels(private val host: MacroService) {
 
-    // ---------- 清單 ----------
-
-
-    /** Flow 裡其他的例行程序：點一格就執行 */
     // ---------- 說明 ----------
 
     /** Dot 的手勢看不出來，第一次打開時先講一遍 */

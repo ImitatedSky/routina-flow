@@ -91,6 +91,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -988,6 +989,9 @@ private fun RoutineListView(
     var ordered by remember { mutableStateOf(items) }
     LaunchedEffect(items) { ordered = items }
 
+    // 拖曳手勢會一直拿著第一次給它的函式，所以清單和回呼都要透過這兩個讀最新的
+    val latestItems by rememberUpdatedState(items)
+    val latestCommit by rememberUpdatedState(onReorderCommit)
     val lazyListState = rememberLazyListState()
     val reorderableState = rememberReorderableLazyListState(lazyListState) { from, to ->
         ordered = ordered.toMutableList().apply { add(to.index, removeAt(from.index)) }
@@ -1010,9 +1014,9 @@ private fun RoutineListView(
         items(ordered, key = { it.id }) { routine ->
             ReorderableItem(reorderableState, key = routine.id) { isDragging ->
                 val commit = {
-                    val fromIdx = items.indexOfFirst { it.id == routine.id }
+                    val fromIdx = latestItems.indexOfFirst { it.id == routine.id }
                     val toIdx = ordered.indexOfFirst { it.id == routine.id }
-                    if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) onReorderCommit(fromIdx, toIdx)
+                    if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) latestCommit(fromIdx, toIdx)
                 }
                 RoutineListRow(
                     routine = routine,
@@ -1029,11 +1033,9 @@ private fun RoutineListView(
                         // 這裡只補上「直接拖走、沒觸發到長按回呼」的情況
                         onDragStarted = { onEditMode(true) },
                         onDragStopped = {
-                            val fromIdx = items.indexOfFirst { it.id == routine.id }
+                            val fromIdx = latestItems.indexOfFirst { it.id == routine.id }
                             val toIdx = ordered.indexOfFirst { it.id == routine.id }
-                            if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
-                                onReorderCommit(fromIdx, toIdx)
-                            }
+                            if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) latestCommit(fromIdx, toIdx)
                         }
                     ),
                     onClick = { onEdit(routine.id) },
@@ -1167,7 +1169,7 @@ private fun RoutineListRow(
     }
 }
 
-/** 格狀模式：2 欄方塊卡概覽（色塊 + 名稱 + 一行狀態 + 執行／開關），為概覽故不排序 */
+/** 格狀模式：2 欄方塊卡概覽（色塊 + 名稱 + 一行狀態 + 執行／開關），長按拖曳排序 */
 @Composable
 private fun RoutineGridView(
     items: List<Routine>,
@@ -1187,6 +1189,9 @@ private fun RoutineGridView(
     var ordered by remember { mutableStateOf(items) }
     LaunchedEffect(items) { ordered = items }
 
+    // 拖曳手勢會一直拿著第一次給它的函式，所以清單和回呼都要透過這兩個讀最新的
+    val latestItems by rememberUpdatedState(items)
+    val latestCommit by rememberUpdatedState(onReorderCommit)
     val gridState = rememberLazyGridState()
     // 拖到邊緣自動捲動時用插入式移動,與下面 add/removeAt 的重排方式一致
     val reorderableState = rememberReorderableLazyGridState(
@@ -1227,11 +1232,9 @@ private fun RoutineGridView(
                         // 這裡只補上「直接拖走、沒觸發到長按回呼」的情況
                         onDragStarted = { onEditMode(true) },
                         onDragStopped = {
-                            val fromIdx = items.indexOfFirst { it.id == routine.id }
+                            val fromIdx = latestItems.indexOfFirst { it.id == routine.id }
                             val toIdx = ordered.indexOfFirst { it.id == routine.id }
-                            if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
-                                onReorderCommit(fromIdx, toIdx)
-                            }
+                            if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) latestCommit(fromIdx, toIdx)
                         }
                     ),
                     onClick = { onEdit(routine.id) },

@@ -51,6 +51,8 @@ import com.routina.app.model.VolumeStream
 import com.routina.app.model.usesRightOperand
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -370,12 +372,16 @@ object RoutineExecutor {
 
                 else -> {
                     budget[0]--
-                    results.add(
-                        runAction(
-                            context, routine, i, action, source, canLaunchActivity,
-                            allowWait, fgsSwitch, ctx
-                        )
+                    val result = runAction(
+                        context, routine, i, action, source, canLaunchActivity,
+                        allowWait, fgsSwitch, ctx
                     )
+                    // 迴圈跑上萬次時不逐筆記成功的動作，紀錄檔才不會大到拖慢整個 App；失敗的照記
+                    when {
+                        !result.success || results.size < MAX_LOGGED_RESULTS -> results.add(result)
+                        results.size == MAX_LOGGED_RESULTS ->
+                            results.add(ActionResult("之後成功的動作不再逐筆列出", true))
+                    }
                     i++
                 }
             }
@@ -504,6 +510,8 @@ object RoutineExecutor {
         results: MutableList<ActionResult>,
         budget: IntArray
     ) {
+        // 找不到或被擋下來也算一步，不然放在大迴圈裡會記到記憶體用光
+        budget[0]--
         val label = "執行程序：${action.routineName.ifBlank { "(未選)" }}"
         val target = action.routineId.takeIf { it.isNotBlank() }
             ?.let { RoutineRepository.get(context).findById(it) }
@@ -607,6 +615,8 @@ object RoutineExecutor {
             }
             ActionResult(if (note == null) description else "$description（$note）", true)
         } catch (t: Throwable) {
+            // 整個執行被取消時就停在這裡；不然後面的動作會跳過等待、一口氣做完
+            coroutineContext.ensureActive()
             ActionResult(description, false, t.message ?: t.javaClass.simpleName)
         }
     }
@@ -1336,13 +1346,19 @@ object RoutineExecutor {
                     connection.outputStream.use { it.write(action.body.toByteArray(Charsets.UTF_8)) }
                 }
                 val code = connection.responseCode
-                // 讀完回應（必須讀完或關閉才能讓連線正確回收）；成功時保留為輸出
-                val body = runCatching {
-                    (if (code in 200..299) connection.inputStream else connection.errorStream)
-                        ?.use { it.readBytes().toString(Charsets.UTF_8) }
-                }.getOrNull()
                 if (code !in 200..299) error("HTTP $code")
-                ctx.lastOutput = body?.take(MAX_HTTP_OUTPUT_CHARS) ?: ""
+                // 只讀到用得到的長度就停：大檔或不會結束的串流整個讀進來會把記憶體用光。
+                // 讀到一半失敗就讓這個動作失敗，不要記成成功卻沒有內容
+                val bytes = java.io.ByteArrayOutputStream()
+                connection.inputStream.use { input ->
+                    val buffer = ByteArray(8192)
+                    while (bytes.size() < MAX_HTTP_OUTPUT_CHARS * 4) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        bytes.write(buffer, 0, read)
+                    }
+                }
+                ctx.lastOutput = bytes.toString("UTF-8").take(MAX_HTTP_OUTPUT_CHARS)
                 "HTTP $code"
             } finally {
                 runCatching { connection.disconnect() }
@@ -1580,7 +1596,7 @@ object RoutineExecutor {
             MathOp.DIVIDE -> if (b == 0.0) error("不能除以 0") else a / b
             MathOp.MODULO -> if (b == 0.0) error("不能對 0 取餘數") else a % b
         }
-        val text = formatNumber(result)
+        val text = ExpressionEval.formatNumber(result)
         ctx.vars[name] = text
         return "$name = $text"
     }
@@ -1892,12 +1908,6 @@ object RoutineExecutor {
         if (kind == InputPromptActivity.KIND_MENU) "選單選擇" else "詢問輸入"
 
     /** 整數結果去掉小數點；非整數保留（去尾零），四捨五入到 6 位避免浮點雜訊 */
-    private fun formatNumber(d: Double): String = when {
-        d.isNaN() || d.isInfinite() -> "0"
-        d % 1.0 == 0.0 -> d.toLong().toString()
-        else -> String.format(java.util.Locale.US, "%.6f", d).trimEnd('0').trimEnd('.')
-    }
-
     /** 相機權限檢查；未授權時發引導通知並中止這個動作 */
     private fun requireCameraPermission(context: Context) {
         if (!hasSelfPermission(context, Manifest.permission.CAMERA)) {
@@ -2564,6 +2574,9 @@ object RoutineExecutor {
 
     /** HTTP 回應保留為輸出時的長度上限，避免執行情境無限膨脹 */
     private const val MAX_HTTP_OUTPUT_CHARS = 10_000
+
+    /** 一次執行最多逐筆記下幾個成功的動作 */
+    private const val MAX_LOGGED_RESULTS = 500
 
     /** 剪貼簿項目的標籤（部分系統 UI 會顯示來源名稱） */
     private const val CLIP_LABEL = "Routina"

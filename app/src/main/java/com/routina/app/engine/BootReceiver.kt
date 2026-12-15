@@ -43,16 +43,13 @@ class BootReceiver : BroadcastReceiver() {
         if (matched.isEmpty()) return
 
         val pendingResult = goAsync()
-        var finished = false
         try {
-            finished = true
             TriggerDispatch.run(appContext, matched, TriggerSource.SYSTEM) {
                 pendingResult.finish()
             }
         } catch (t: Throwable) {
             // 背景觸發不得讓 App 崩潰
-        } finally {
-            if (!finished) runCatching { pendingResult.finish() }
+            runCatching { pendingResult.finish() }
         }
     }
 }

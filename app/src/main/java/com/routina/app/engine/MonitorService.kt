@@ -221,7 +221,11 @@ class MonitorService : Service() {
         val request = NetworkRequest.Builder()
             .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .build()
-        val callback = WifiCallback()
+        val callback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            WifiCallback(ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO)
+        } else {
+            WifiCallback()
+        }
         val registered = runCatching { manager.registerNetworkCallback(request, callback) }
         if (registered.isSuccess) wifiCallback = callback
     }
@@ -363,7 +367,12 @@ class MonitorService : Service() {
     }
 
     /** Wi-Fi 連線 / 斷線回呼 */
-    private inner class WifiCallback : ConnectivityManager.NetworkCallback() {
+    private inner class WifiCallback : ConnectivityManager.NetworkCallback {
+        constructor() : super()
+
+        // Android 12 起要明講「要位置資訊」，不然回呼裡的 SSID 一律是 <unknown ssid>
+        @androidx.annotation.RequiresApi(Build.VERSION_CODES.S)
+        constructor(flags: Int) : super(flags)
 
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
             if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return

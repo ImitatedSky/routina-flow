@@ -81,7 +81,10 @@ private fun RoutinaNavHost() {
         when (target) {
             null -> Unit
             OpenTarget.Page.DOT_SETTINGS -> navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
-            else -> navController.popBackStack(Routes.HOME, inclusive = false)
+            // 正在編輯程序時不要把它關掉，沒存的修改會不見；等使用者自己回首頁再切分頁
+            else -> if (navController.currentDestination?.route?.startsWith("edit") != true) {
+                navController.popBackStack(Routes.HOME, inclusive = false)
+            }
         }
     }
 

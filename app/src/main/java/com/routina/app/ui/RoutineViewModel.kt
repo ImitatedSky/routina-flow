@@ -61,9 +61,6 @@ class RoutineViewModel(application: Application) : AndroidViewModel(application)
 
     fun clearLogs() = repository.clearLogs()
 
-    /** NFC 標籤庫的一筆記錄（找不到時 null） */
-    fun findNfcRecord(id: String): NfcRecord? = repository.nfcTags.value.firstOrNull { it.id == id }
-
     fun saveNfcRecord(record: NfcRecord) = repository.upsertNfc(record)
 
     fun deleteNfcRecord(id: String) = repository.deleteNfc(id)

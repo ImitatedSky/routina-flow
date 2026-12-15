@@ -50,7 +50,7 @@ object ExpressionEval {
         return false
     }
 
-    private fun formatNumber(d: Double): String = when {
+    fun formatNumber(d: Double): String = when {
         d.isNaN() || d.isInfinite() -> "0"
         d % 1.0 == 0.0 -> d.toLong().toString()
         else -> String.format(java.util.Locale.US, "%.6f", d).trimEnd('0').trimEnd('.')

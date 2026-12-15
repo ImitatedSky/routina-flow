@@ -310,6 +310,13 @@ class BubbleMenuView(
         else -> 0f
     }
 
+    override fun onDetachedFromWindow() {
+        // 選單被別的事關掉時手指可能還按著，長按不能在那之後才跳出來
+        removeCallbacks(longPress)
+        snap?.cancel()
+        super.onDetachedFromWindow()
+    }
+
     /** 放開後轉到最近的整格 */
     private fun snapToItem() {
         snap = ValueAnimator.ofFloat(scroll, snapTarget()).apply {

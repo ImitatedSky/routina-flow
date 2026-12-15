@@ -1,6 +1,8 @@
 package com.routina.app.data
 
 import android.content.Context
+import android.util.Log
+import androidx.core.util.AtomicFile
 import com.routina.app.model.GlobalVar
 import com.routina.app.model.NfcRecord
 import com.routina.app.model.Routine
@@ -11,6 +13,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -19,13 +22,15 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 
 /**
  * 例行程序與執行紀錄的本地儲存。
  *
  * - 以 filesDir 下的 JSON 檔持久化（routines.json / logs.json），不使用資料庫、不連網
  * - 以 StateFlow 對外提供資料，UI 直接 collect
- * - 檔案損毀無法解析時以空清單啟動，不崩潰
+ * - 檔案損毀無法解析時以空清單啟動，不崩潰；原檔另存一份 .corrupt
  */
 class RoutineRepository private constructor(context: Context) {
 
@@ -68,46 +73,50 @@ class RoutineRepository private constructor(context: Context) {
 
     fun findById(id: String): Routine? = _routines.value.firstOrNull { it.id == id }
 
-    /** 啟用中且觸發類型需要監測服務的例行程序 */
-    fun enabledRoutines(): List<Routine> = _routines.value.filter { it.enabled }
-
-    private fun <T> readList(file: File, serializer: KSerializer<List<T>>): List<T> = try {
-        if (file.exists()) json.decodeFromString(serializer, file.readText()) else emptyList()
-    } catch (t: Throwable) {
-        // 檔案損毀 / 格式不符 → 以空清單啟動
-        emptyList()
+    private fun <T> readList(file: File, serializer: KSerializer<List<T>>): List<T> {
+        val text = try {
+            AtomicFile(file).readFully().decodeToString()
+        } catch (e: IOException) {
+            return emptyList()
+        }
+        return try {
+            json.decodeFromString(serializer, text)
+        } catch (t: Throwable) {
+            // 讀不懂就以空清單啟動。下一次存檔會蓋掉原檔，所以先留一份可以救回來
+            runCatching { file.copyTo(File(file.path + ".corrupt"), overwrite = true) }
+            emptyList()
+        }
     }
 
     // ---------- 例行程序 CRUD ----------
 
     fun upsert(routine: Routine) {
-        val current = _routines.value
-        val index = current.indexOfFirst { it.id == routine.id }
-        _routines.value = if (index >= 0) {
-            current.toMutableList().apply { this[index] = routine }
-        } else {
-            current + routine
+        // update 會在別的執行緒同時改動時重來一次，兩邊的修改才不會互蓋
+        _routines.update { current ->
+            val index = current.indexOfFirst { it.id == routine.id }
+            if (index >= 0) current.toMutableList().apply { this[index] = routine } else current + routine
         }
         persistRoutines()
     }
 
     fun delete(id: String) {
-        _routines.value = _routines.value.filterNot { it.id == id }
+        _routines.update { list -> list.filterNot { it.id == id } }
         RoutineImages.remove(appContext, id)
         persistRoutines()
     }
 
     /** 調整清單先後：把 [from] 位置的元素移到 [to] 位置後持久化（順序＝list 順序） */
     fun reorder(from: Int, to: Int) {
-        val current = _routines.value
-        if (from !in current.indices || to !in current.indices || from == to) return
-        _routines.value = current.toMutableList().apply { add(to, removeAt(from)) }
+        _routines.update { current ->
+            if (from !in current.indices || to !in current.indices || from == to) return
+            current.toMutableList().apply { add(to, removeAt(from)) }
+        }
         persistRoutines()
     }
 
     fun setEnabled(id: String, enabled: Boolean) {
-        val target = findById(id) ?: return
-        upsert(target.copy(enabled = enabled))
+        _routines.update { list -> list.map { if (it.id == id) it.copy(enabled = enabled) else it } }
+        persistRoutines()
     }
 
     /**
@@ -115,11 +124,7 @@ class RoutineRepository private constructor(context: Context) {
      * [blocking] 為 true（背景執行後行程可能立即結束）時同步寫檔，確保次數不會漏記而導致超額觸發。
      */
     fun incrementRunCount(id: String, blocking: Boolean) {
-        val current = _routines.value
-        val idx = current.indexOfFirst { it.id == id }
-        if (idx < 0) return
-        val updated = current[idx].copy(runCount = current[idx].runCount + 1)
-        _routines.value = current.toMutableList().apply { this[idx] = updated }
+        _routines.update { list -> list.map { if (it.id == id) it.copy(runCount = it.runCount + 1) else it } }
         if (blocking) {
             runBlocking { writeMutex.withLock { writeAtomically(routinesFile, encodeRoutines(_routines.value)) } }
         } else {
@@ -130,7 +135,7 @@ class RoutineRepository private constructor(context: Context) {
     // ---------- 執行紀錄 ----------
 
     fun addLog(log: RunLog) {
-        _logs.value = (listOf(log) + _logs.value).take(AppSettings.logLimit)
+        _logs.update { (listOf(log) + it).take(AppSettings.logLimit) }
         persistLogs()
     }
 
@@ -143,25 +148,22 @@ class RoutineRepository private constructor(context: Context) {
     fun trimLogs() {
         val limit = AppSettings.logLimit
         if (_logs.value.size <= limit) return
-        _logs.value = _logs.value.take(limit)
+        _logs.update { it.take(limit) }
         persistLogs()
     }
 
     // ---------- NFC 標籤庫 ----------
 
     fun upsertNfc(record: NfcRecord) {
-        val current = _nfcTags.value
-        val index = current.indexOfFirst { it.id == record.id }
-        _nfcTags.value = if (index >= 0) {
-            current.toMutableList().apply { this[index] = record }
-        } else {
-            current + record
+        _nfcTags.update { current ->
+            val index = current.indexOfFirst { it.id == record.id }
+            if (index >= 0) current.toMutableList().apply { this[index] = record } else current + record
         }
         persistNfc()
     }
 
     fun deleteNfc(id: String) {
-        _nfcTags.value = _nfcTags.value.filterNot { it.id == id }
+        _nfcTags.update { list -> list.filterNot { it.id == id } }
         persistNfc()
     }
 
@@ -181,9 +183,11 @@ class RoutineRepository private constructor(context: Context) {
         val clean = changed.mapKeys { it.key.trim() }.filterKeys { it.isNotEmpty() }
         if (clean.isEmpty()) return
         val now = System.currentTimeMillis()
-        val merged = _globals.value.associateBy { it.name }.toMutableMap()
-        clean.forEach { (name, value) -> merged[name] = GlobalVar(name, value, now) }
-        _globals.value = merged.values.sortedBy { it.name }
+        _globals.update { list ->
+            val merged = list.associateBy { it.name }.toMutableMap()
+            clean.forEach { (name, value) -> merged[name] = GlobalVar(name, value, now) }
+            merged.values.sortedBy { it.name }
+        }
         if (blocking) {
             runBlocking { writeMutex.withLock { writeAtomically(globalsFile, encodeGlobals(_globals.value)) } }
         } else {
@@ -195,7 +199,7 @@ class RoutineRepository private constructor(context: Context) {
     fun setGlobal(name: String, value: String) = applyGlobals(mapOf(name to value), blocking = false)
 
     fun deleteGlobal(name: String) {
-        _globals.value = _globals.value.filterNot { it.name == name }
+        _globals.update { list -> list.filterNot { it.name == name } }
         persistGlobals()
     }
 
@@ -248,23 +252,24 @@ class RoutineRepository private constructor(context: Context) {
      * 需要在返回前確保資料已落地。
      */
     fun addLogBlocking(log: RunLog) {
-        _logs.value = (listOf(log) + _logs.value).take(AppSettings.logLimit)
+        _logs.update { (listOf(log) + it).take(AppSettings.logLimit) }
         runBlocking {
             writeMutex.withLock { writeAtomically(logsFile, encodeLogs(_logs.value)) }
         }
     }
 
-    /** 呼叫端必須已持有 writeMutex */
+    /** 呼叫端必須已持有 writeMutex。寫到一半失敗或斷電，舊檔原封不動 */
     private fun writeAtomically(target: File, content: String) {
+        val file = AtomicFile(target)
+        var stream: FileOutputStream? = null
         try {
-            val tmp = File(target.parentFile, "${target.name}.tmp")
-            tmp.writeText(content)
-            if (!tmp.renameTo(target)) {
-                target.writeText(content)
-                tmp.delete()
-            }
+            stream = file.startWrite()
+            stream.write(content.toByteArray())
+            file.finishWrite(stream)
         } catch (t: Throwable) {
             // 寫入失敗不影響 App 運作（記憶體內資料仍然正確）
+            file.failWrite(stream)
+            Log.w("RoutineRepository", "write ${target.name} failed", t)
         }
     }
 

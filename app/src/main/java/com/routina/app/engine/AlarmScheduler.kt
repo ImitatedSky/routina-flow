@@ -29,10 +29,13 @@ object AlarmScheduler {
     private const val DEFAULT_SUNRISE_HOUR = 6
     private const val DEFAULT_SUNSET_HOUR = 18
 
-    /** ±10 分鐘的時間窗（無精確鬧鐘權限時的降級模式） */
-    private const val INEXACT_WINDOW_MS = 10 * 60 * 1000L
+    /** 20 分鐘的時間窗（無精確鬧鐘權限時的降級模式） */
+    private const val INEXACT_WINDOW_MS = 20 * 60 * 1000L
 
-    /** 以 triggerAt 為中心的時間窗排程：[triggerAt - 10 分, triggerAt + 10 分] */
+    /**
+     * 時間窗排程：[triggerAt, triggerAt + 20 分]。只晚不早——提早送達的話下一次還是排到同一個時間，
+     * 會在表定時間之前重複執行
+     */
     private fun scheduleInWindow(
         alarmManager: AlarmManager,
         triggerAt: Long,
@@ -40,8 +43,8 @@ object AlarmScheduler {
     ) {
         alarmManager.setWindow(
             AlarmManager.RTC_WAKEUP,
-            triggerAt - INEXACT_WINDOW_MS,
-            2 * INEXACT_WINDOW_MS,
+            triggerAt,
+            INEXACT_WINDOW_MS,
             pendingIntent
         )
     }

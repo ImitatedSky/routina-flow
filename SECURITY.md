@@ -81,7 +81,7 @@ base64 -w0 routina-release.jks   # macOS 用 base64 -i routina-release.jks
 
 `.github/workflows/build-apk.yml` 會在偵測到 `KEYSTORE_BASE64` 時，把它解碼成暫存
 keystore、以 env 傳給 Gradle 走正式簽章，並在 build 完成（或失敗）後刪除該檔；
-**未設定這些 secret 時則照舊以 debug 簽章 build，CI 不會因此失敗**。
+未設定這些 secret 時，`main` 的 build 照舊以 debug 簽章驗證編譯；**推版本標籤的發佈則直接失敗，不會把 debug 簽章的版本當成正式版發出去**。
 
 > keystore 本體與所有密碼都只存在於你的本機與 GitHub Secrets，**永遠不會進入 repo**。
 

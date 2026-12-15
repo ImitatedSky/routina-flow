@@ -253,8 +253,15 @@ class MacroService : AccessibilityService() {
         // 長按「操作」「Flow」是到 App 裡管理它們的那一頁
         val onLongPick: (Int) -> Unit = { index ->
             when (items[index].icon) {
-                BubbleMenuView.Icon.PLAY -> openApp(OpenTarget.Page.MACROS)
-                BubbleMenuView.Icon.APP -> openApp(OpenTarget.Page.PROGRAMS)
+                BubbleMenuView.Icon.PLAY -> {
+                    closeMenu()
+                    openApp(OpenTarget.Page.MACROS)
+                }
+                BubbleMenuView.Icon.APP -> {
+                    closeMenu()
+                    openApp(OpenTarget.Page.PROGRAMS)
+                }
+                // 其他幾顆沒有長按的功能：選單留著，放開時照點一下處理
                 else -> Unit
             }
         }
@@ -310,12 +317,7 @@ class MacroService : AccessibilityService() {
                 closeMenu()
                 onPick(index)
             },
-            onLongPick = onLongPick?.let { pick ->
-                { index ->
-                    closeMenu()
-                    pick(index)
-                }
-            },
+            onLongPick = onLongPick,
             onDismiss = { closeMenu() }
         )
         val window = overlayParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
@@ -323,9 +325,11 @@ class MacroService : AccessibilityService() {
     }
 
     private fun openApp(page: OpenTarget.Page) {
-        OpenTarget.page = page
         val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return
+        OpenTarget.page = page
+        // 沒開成功就不要留著，不然下次自己開 App 會被帶到那一頁
         runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            .onFailure { OpenTarget.page = null }
     }
 
     /** 給說明卡的「知道了」用：關掉說明，直接把選單打開 */
@@ -712,7 +716,9 @@ class MacroService : AccessibilityService() {
         buttons.forEach { addView(it) }
     }
 
-    private fun pillButton(text: String, color: Int, onClick: () -> Unit) = TextView(this).apply {
+    /** [onDown]：手指一按下就動作，不等放開 */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun pillButton(text: String, color: Int, onDown: Boolean = false, onClick: () -> Unit) = TextView(this).apply {
         this.text = text
         setTextColor(Color.WHITE)
         textSize = 14f
@@ -722,7 +728,14 @@ class MacroService : AccessibilityService() {
         layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply { leftMargin = dp(4) }
-        setOnClickListener { onClick() }
+        if (onDown) {
+            setOnTouchListener { _, event ->
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) onClick()
+                true
+            }
+        } else {
+            setOnClickListener { onClick() }
+        }
     }
 
     /** 按住 [handle] 拖：[onStart] 在按下時呼叫，[onMove] 拿到從按下算起的位移 */
@@ -744,11 +757,13 @@ class MacroService : AccessibilityService() {
 
     private fun showPlayPill() {
         val status = TextView(this)
-        val pause = pillButton("暫停", MacroUi.SLATE_LIGHT) {
+        // 手指一碰到螢幕，重播中的手勢就被系統取消了；等放開才暫停的話，
+        // 按久一點會被當成「碰到螢幕」而整個停掉，所以這兩顆按下去就動作
+        val pause = pillButton("暫停", MacroUi.SLATE_LIGHT, onDown = true) {
             paused.value = !paused.value
             updatePill()
         }
-        val view = controlPill(status, pause, pillButton("停止", MacroUi.TERRA) { stopPlay() })
+        val view = controlPill(status, pause, pillButton("停止", MacroUi.TERRA, onDown = true) { stopPlay() })
         val params = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.TOP or (if (bubbleOnRight()) Gravity.END else Gravity.START)
             y = bubbleY()

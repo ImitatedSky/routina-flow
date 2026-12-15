@@ -251,6 +251,9 @@ fun EditScreen(
     var showMenu by rememberSaveable { mutableStateOf(false) }
     var showColorPicker by rememberSaveable { mutableStateOf(false) }
     var cropSource by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    // 方塊圖片跟著草稿走：按儲存才真的寫進去，放棄編輯就當沒改過
+    var newImage by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var imageRemoved by remember { mutableStateOf(false) }
     var showTriggerLimit by rememberSaveable { mutableStateOf(false) }
     var showConstraints by rememberSaveable { mutableStateOf(false) }
     var showExitConfirm by rememberSaveable { mutableStateOf(false) }
@@ -335,10 +338,11 @@ fun EditScreen(
 
     // 有沒有「動過但沒存」：既有程序比對內容；新建則看有沒有填名稱 / 加動作
     val hasUnsavedChanges = if (existing != null) {
-        !draft.contentEquals(existing)
+        !draft.contentEquals(existing) || newImage != null || imageRemoved
     } else {
         draft.name.isNotBlank() || draft.actions.isNotEmpty()
     }
+    val blockImage = newImage ?: if (imageRemoved) null else RoutineImages.get(draft.id)
     fun requestExit() {
         if (hasUnsavedChanges) showExitConfirm = true else onDone()
     }
@@ -542,7 +546,7 @@ fun EditScreen(
                         .background(routineAccent(draft))
                         .clickable { showColorPicker = true }
                 ) {
-                    RoutineImages.get(draft.id)?.let { image ->
+                    blockImage?.let { image ->
                         androidx.compose.foundation.Image(
                         bitmap = image.asImageBitmap(),
                         contentDescription = null,
@@ -692,7 +696,21 @@ fun EditScreen(
             Spacer(Modifier.height(24.dp))
             Button(
                 onClick = {
-                    viewModel.save(draft)
+                    // 編輯期間程序可能被觸發過（次數 +1、到上限自動停用）。
+                    // 這兩個欄位使用者沒動的話，用現在的值存回去，不要用打開畫面時的舊值蓋掉
+                    newImage?.let { RoutineImages.set(context, draft.id, it) }
+                    if (imageRemoved) RoutineImages.remove(context, draft.id)
+                    val live = viewModel.findById(draft.id)
+                    viewModel.save(
+                        if (live == null || existing == null) {
+                            draft
+                        } else {
+                            draft.copy(
+                                runCount = if (draft.runCount == existing.runCount) live.runCount else draft.runCount,
+                                enabled = if (draft.enabled == existing.enabled) live.enabled else draft.enabled
+                            )
+                        }
+                    )
                     onDone()
                 },
                 enabled = canSave,
@@ -971,7 +989,8 @@ fun EditScreen(
             shape = RoundedCornerShape(16),
             onDismiss = { cropSource = null },
             onConfirm = { left, top, side ->
-                RoutineImages.set(context, draft.id, source, left, top, side)
+                newImage = AppSettings.cropSquare(source, left, top, side)
+                imageRemoved = false
                 cropSource = null
             }
         )
@@ -997,8 +1016,11 @@ fun EditScreen(
                             Spacer(Modifier.width(8.dp))
                             Text("選圖片")
                         }
-                        if (RoutineImages.get(draft.id) != null) {
-                            androidx.compose.material3.OutlinedButton(onClick = { RoutineImages.remove(context, draft.id) }) {
+                        if (blockImage != null) {
+                            androidx.compose.material3.OutlinedButton(onClick = {
+                                newImage = null
+                                imageRemoved = true
+                            }) {
                                 Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text("移除")

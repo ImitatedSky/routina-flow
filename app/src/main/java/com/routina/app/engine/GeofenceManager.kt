@@ -66,10 +66,6 @@ object GeofenceManager {
     fun isReady(context: Context): Boolean =
         isPlayServicesAvailable(context) && hasBackgroundLocation(context)
 
-    /** 是否存在已啟用且已選好地點的區域觸發例行程序 */
-    fun hasActiveLocationRoutines(context: Context): Boolean =
-        RoutineRepository.get(context).routines.value.any { it.isRegisterable }
-
     /**
      * 依目前 routine 狀態重新對齊地理圍欄。
      *
