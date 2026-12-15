@@ -40,6 +40,9 @@ object AppSettings {
     private const val KEY_BUBBLE_OPACITY = "bubble_opacity"
     private const val KEY_MACRO_STOP_ON_TOUCH = "macro_stop_on_touch"
     private const val KEY_MACRO_TEXT_LIST = "macro_text_list"
+    private const val KEY_DOT_SHORTCUTS = "dot_shortcuts"
+    private const val KEY_DOT_DOUBLE_TAP = "dot_double_tap"
+    private const val KEY_DOT_MENU_FROM_BOTTOM = "dot_menu_from_bottom"
 
     /** Dot 的大小（dp）與不透明度（%）可選值 */
     val BUBBLE_SIZE_CHOICES = listOf(36, 44, 56, 68)
@@ -83,6 +86,18 @@ object AppSettings {
     var macroTextList by mutableStateOf(true)
         private set
 
+    /** Dot 主選單放不下時先看到哪一頭：true＝下面（操作、Flow、…），false＝上面（+ 和快捷） */
+    var dotMenuFromBottom by mutableStateOf(true)
+        private set
+
+    /** 點兩下 Dot 要做的事，寫法跟快捷一樣；空字串＝沒設定，點兩下沒有作用 */
+    var dotDoubleTap by mutableStateOf("")
+        private set
+
+    /** Dot 主選單上的快捷，照加入的順序；一筆是 "r:程序id" 或 "g:系統動作編號" */
+    var dotShortcuts: List<String> = emptyList()
+        private set
+
     private var loaded = false
 
     /** App 啟動時載入一次；重複呼叫安全 */
@@ -103,6 +118,9 @@ object AppSettings {
         bubbleOpacity = p.getInt(KEY_BUBBLE_OPACITY, DEFAULT_BUBBLE_OPACITY)
         macroStopOnTouch = p.getBoolean(KEY_MACRO_STOP_ON_TOUCH, false)
         macroTextList = p.getBoolean(KEY_MACRO_TEXT_LIST, true)
+        dotMenuFromBottom = p.getBoolean(KEY_DOT_MENU_FROM_BOTTOM, true)
+        dotDoubleTap = p.getString(KEY_DOT_DOUBLE_TAP, "").orEmpty()
+        dotShortcuts = p.getString(KEY_DOT_SHORTCUTS, "").orEmpty().split('\n').filter { it.isNotBlank() }
         loaded = true
     }
 
@@ -196,6 +214,21 @@ object AppSettings {
     fun setMacroTextList(context: Context, text: Boolean) {
         macroTextList = text
         edit(context) { putBoolean(KEY_MACRO_TEXT_LIST, text) }
+    }
+
+    fun setDotMenuFromBottom(context: Context, bottom: Boolean) {
+        dotMenuFromBottom = bottom
+        edit(context) { putBoolean(KEY_DOT_MENU_FROM_BOTTOM, bottom) }
+    }
+
+    fun setDotDoubleTap(context: Context, key: String) {
+        dotDoubleTap = key
+        edit(context) { putString(KEY_DOT_DOUBLE_TAP, key) }
+    }
+
+    fun setDotShortcuts(context: Context, shortcuts: List<String>) {
+        dotShortcuts = shortcuts
+        edit(context) { putString(KEY_DOT_SHORTCUTS, shortcuts.joinToString("\n")) }
     }
 
     private fun prefs(context: Context) =

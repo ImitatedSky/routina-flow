@@ -38,8 +38,8 @@ android {
         applicationId = "com.routina.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 54
-        versionName = "1.5.6"
+        versionCode = 55
+        versionName = "1.6.0"
 
         vectorDrawables {
             useSupportLibrary = true

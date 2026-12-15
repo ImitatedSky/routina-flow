@@ -52,12 +52,7 @@ class MacroMathTest {
     }
 
     @Test
-    fun wheelWrapsAroundAndHidesTheFarSide() {
-        // 6 顆的轉盤：往下數第 5 格其實是往上 1 格
-        assertEquals(-1f, wheelOffset(5f, 6), 0.001f)
-        assertEquals(2f, wheelOffset(2f, 6), 0.001f)
-        // 不是轉盤就不繞
-        assertEquals(5f, wheelOffset(5f, 0), 0.001f)
+    fun wheelHidesItemsFarFromTheMiddle() {
         // 中間 4 顆（離中心 1.5 格內）完整，外面一格剩一半，再外面看不到
         assertEquals(1f, wheelSize(1.5f, 1.5f), 0.001f)
         assertEquals(0.5f, wheelSize(-2.5f, 1.5f), 0.001f)

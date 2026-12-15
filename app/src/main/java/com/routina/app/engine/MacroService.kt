@@ -185,7 +185,12 @@ class MacroService : AccessibilityService() {
             contentDescription = "Routina Dot"
         }
 
-        // 拖＝搬位置；點一下＝開選單
+        // 拖＝搬位置；點一下＝開選單；有設定的話，點兩下＝做設定的那件事
+        var waitingSecondTap = false
+        val singleTap = Runnable {
+            waitingSecondTap = false
+            openRadial()
+        }
         var downX = 0f
         var downY = 0f
         var startX = 0
@@ -217,7 +222,20 @@ class MacroService : AccessibilityService() {
                         runCatching { wm.updateViewLayout(view, params) }
                         prefs.edit().putInt(KEY_X, params.x).putInt(KEY_Y, params.y).apply()
                     } else if (e.actionMasked == MotionEvent.ACTION_UP) {
-                        openRadial()
+                        val doubleTap = AppSettings.dotDoubleTap
+                        when {
+                            // 沒設定點兩下就不用等，點了馬上開
+                            !isLiveShortcut(doubleTap) -> openRadial()
+                            waitingSecondTap -> {
+                                handler.removeCallbacks(singleTap)
+                                waitingSecondTap = false
+                                runShortcut(doubleTap)
+                            }
+                            else -> {
+                                waitingSecondTap = true
+                                handler.postDelayed(singleTap, ViewConfiguration.getDoubleTapTimeout().toLong())
+                            }
+                        }
                     }
                 }
             }
@@ -234,7 +252,7 @@ class MacroService : AccessibilityService() {
 
     // ---------- 選單 ----------
 
-    /** 放射選單：錄製、操作、程序、Flow */
+    /** 放射選單：最上面一顆小「+」加快捷，接著是加進來的快捷，最後固定是操作、Flow、… */
     private fun openRadial() {
         if (menu != null || bubble == null) return
         // 第一次先講怎麼用，看完才開選單
@@ -243,16 +261,21 @@ class MacroService : AccessibilityService() {
             panels.showGuide()
             return
         }
-        // 選項固定四顆，不隨錄製的數量變多
-        val items = listOf(
-            BubbleMenuView.Item("錄製", MacroUi.TERRA, BubbleMenuView.Icon.RECORD),
+        val shortcuts = liveShortcuts()
+        val items = listOf(BubbleMenuView.Item("", MacroUi.MUTED, BubbleMenuView.Icon.ADD)) +
+            shortcuts.map { shortcutItem(it) } + listOf(
             BubbleMenuView.Item("操作", MacroUi.SLATE, BubbleMenuView.Icon.PLAY),
             BubbleMenuView.Item("Flow", MacroUi.YELLOW_DEEP, BubbleMenuView.Icon.APP),
             BubbleMenuView.Item("", MacroUi.MUTED, BubbleMenuView.Icon.MORE)
         )
-        // 長按「操作」「Flow」是到 App 裡管理它們的那一頁
+        // 第 1 顆是「+」，後面接快捷，所以快捷是第 1 ～ shortcuts.size 顆
+        val shortcutAt = { index: Int -> shortcuts.getOrNull(index - 1) }
+        // 長按快捷是整理它（移除、換位置）；長按「操作」「Flow」是到 App 裡管理它們的那一頁
         val onLongPick: (Int) -> Unit = { index ->
-            when (items[index].icon) {
+            val shortcut = shortcutAt(index)
+            if (shortcut != null) {
+                openShortcutOptions(shortcut)
+            } else when (items[index].icon) {
                 BubbleMenuView.Icon.PLAY -> {
                     closeMenu()
                     openApp(OpenTarget.Page.MACROS)
@@ -265,34 +288,102 @@ class MacroService : AccessibilityService() {
                 else -> Unit
             }
         }
-        showFan(items, onLongPick = onLongPick) { index ->
-            when (items[index].icon) {
-                BubbleMenuView.Icon.RECORD -> startRecording()
+        showFan(items, onLongPick = onLongPick, startAtEnd = AppSettings.dotMenuFromBottom) { index ->
+            val shortcut = shortcutAt(index)
+            if (shortcut != null) runShortcut(shortcut) else when (items[index].icon) {
+                BubbleMenuView.Icon.ADD -> openShortcutPicker()
                 BubbleMenuView.Icon.PLAY -> openMacroWheel()
-                BubbleMenuView.Icon.APP, BubbleMenuView.Icon.LIST -> openRoutineWheel()
+                BubbleMenuView.Icon.APP -> openRoutineWheel()
                 BubbleMenuView.Icon.MORE -> openApp(OpenTarget.Page.DOT_SETTINGS)
+                else -> Unit
             }
         }
     }
 
-    /** 錄好的操作排成第二層扇形，超過四個就是可以循環轉的轉盤；點一顆進執行設定 */
+    // ---------- 快捷 ----------
+
+    /** 還有效的快捷；指到的程序被刪掉的不算 */
+    private fun liveShortcuts() = AppSettings.dotShortcuts.filter { isLiveShortcut(it) }
+
+    private fun isLiveShortcut(key: String) =
+        if (key.startsWith("r:")) routine(key.drop(2)) != null else key in GLOBAL_SHORTCUTS
+
+    private fun shortcutItem(key: String): BubbleMenuView.Item {
+        val target = routine(key.drop(2))
+        return when {
+            target == null -> BubbleMenuView.Item(GLOBAL_SHORTCUTS.getValue(key).first, MacroUi.SAGE, BubbleMenuView.Icon.NONE)
+            macroOf(target) != null -> blockItem(target, BubbleMenuView.Icon.PLAY)
+            else -> blockItem(target, BubbleMenuView.Icon.NONE)
+        }
+    }
+
+    /** 快捷點了就做，不再多問一層 */
+    private fun runShortcut(key: String) {
+        val global = GLOBAL_SHORTCUTS[key]
+        if (global != null) {
+            // 等選單收掉再做，不然截圖會把選單拍進去
+            handler.postDelayed({ performGlobalAction(global.second) }, 250)
+            return
+        }
+        val target = routine(key.drop(2)) ?: return
+        if (macroOf(target) != null) startMacro(target) else RunFromOutside.run(this, target.id)
+    }
+
+    /** 「+」：先選哪一類（手機功能、操作、程序），再從那一類還沒加的裡面點一個加到主選單 */
+    private fun openShortcutPicker() {
+        val added = AppSettings.dotShortcuts
+        val (macros, programs) = RoutineRepository.get(this).routines.value.partition { macroOf(it) != null }
+        val groups = listOf(
+            BubbleMenuView.Item("手機功能", MacroUi.SAGE, BubbleMenuView.Icon.NONE) to GLOBAL_SHORTCUTS.keys.toList(),
+            BubbleMenuView.Item("操作", MacroUi.SLATE, BubbleMenuView.Icon.PLAY) to macros.map { "r:${it.id}" },
+            BubbleMenuView.Item("程序", MacroUi.YELLOW_DEEP, BubbleMenuView.Icon.NONE) to programs.map { "r:${it.id}" }
+        ).map { (item, keys) -> item to keys.filter { it !in added } }.filter { it.second.isNotEmpty() }
+        if (groups.isEmpty()) return toast("沒有可以加的了")
+        showFan(groups.map { it.first }, bars = true) { group ->
+            val keys = groups[group].second
+            showFan(keys.map { shortcutItem(it) }, bars = true) { index ->
+                AppSettings.setDotShortcuts(this, added + keys[index])
+                openMenu()
+            }
+        }
+    }
+
+    /** 長按一顆快捷：移除，或跟前後那顆換位置 */
+    private fun openShortcutOptions(key: String) {
+        closeMenu()
+        val all = AppSettings.dotShortcuts
+        val at = all.indexOf(key)
+        val options = buildList {
+            add("移除" to (all - key))
+            if (at > 0) add("往上移" to all.toMutableList().apply { add(at - 1, removeAt(at)) })
+            if (at < all.lastIndex) add("往下移" to all.toMutableList().apply { add(at + 1, removeAt(at)) })
+        }
+        val items = options.mapIndexed { i, option ->
+            BubbleMenuView.Item(option.first, if (i == 0) MacroUi.TERRA else MacroUi.SLATE, BubbleMenuView.Icon.NONE)
+        }
+        showFan(items, bars = true) { index ->
+            AppSettings.setDotShortcuts(this, options[index].second)
+            openMenu()
+        }
+    }
+
+    /** 第一條是「錄製」，接著是錄好的操作；多了就上下滑。點一個操作進執行設定 */
     internal fun openMacroWheel() {
         closeMenu()
         val macros = RoutineRepository.get(this).routines.value.filter { macroOf(it) != null }
-        if (macros.isEmpty()) return toast("還沒有錄製的操作")
-        val items = macros.map {
-            blockItem(it, BubbleMenuView.Icon.PLAY)
+        val items = listOf(BubbleMenuView.Item("錄製", MacroUi.TERRA, BubbleMenuView.Icon.RECORD)) +
+            macros.map { blockItem(it, BubbleMenuView.Icon.NONE) }
+        showFan(items, bars = AppSettings.macroTextList) { index ->
+            if (index == 0) startRecording() else panels.showRunPanel(macros[index - 1].id)
         }
-        showFan(items, bars = AppSettings.macroTextList) { index -> panels.showRunPanel(macros[index].id) }
     }
 
     private fun openRoutineWheel() {
         closeMenu()
         val routines = RoutineRepository.get(this).routines.value.filter { macroOf(it) == null }
         if (routines.isEmpty()) return toast("Flow 裡還沒有例行程序")
-        val items = routines.map {
-            blockItem(it, BubbleMenuView.Icon.LIST)
-        }
+        // 清單裡每一顆都是同一種東西，不用每顆都畫一樣的圖示，只放名字
+        val items = routines.map { blockItem(it, BubbleMenuView.Icon.NONE) }
         showFan(items, bars = AppSettings.macroTextList) { index -> RunFromOutside.run(this, routines[index].id) }
     }
 
@@ -305,6 +396,7 @@ class MacroService : AccessibilityService() {
         items: List<BubbleMenuView.Item>,
         bars: Boolean = false,
         onLongPick: ((Int) -> Unit)? = null,
+        startAtEnd: Boolean = false,
         onPick: (Int) -> Unit
     ) {
         // 用 Dot 實際畫在螢幕上的位置，不靠存下來的座標
@@ -318,6 +410,7 @@ class MacroService : AccessibilityService() {
                 onPick(index)
             },
             onLongPick = onLongPick,
+            startAtEnd = startAtEnd,
             onDismiss = { closeMenu() }
         )
         val window = overlayParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
@@ -872,6 +965,20 @@ class MacroService : AccessibilityService() {
         /** 服務連線中才有值；Compose 讀得到，設定頁會跟著開關狀態變 */
         var instance by mutableStateOf<MacroService?>(null)
             private set
+
+        /** 可以放到 Dot 上的手機功能：快捷的 key → 名字、系統動作 */
+        internal val GLOBAL_SHORTCUTS: Map<String, Pair<String, Int>> = buildMap {
+            put("g:back", "返回" to GLOBAL_ACTION_BACK)
+            put("g:home", "主畫面" to GLOBAL_ACTION_HOME)
+            put("g:recents", "最近使用" to GLOBAL_ACTION_RECENTS)
+            put("g:notifications", "通知" to GLOBAL_ACTION_NOTIFICATIONS)
+            put("g:quick_settings", "快速設定" to GLOBAL_ACTION_QUICK_SETTINGS)
+            put("g:power", "電源選單" to GLOBAL_ACTION_POWER_DIALOG)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                put("g:screenshot", "截圖" to GLOBAL_ACTION_TAKE_SCREENSHOT)
+                put("g:lock", "鎖定螢幕" to GLOBAL_ACTION_LOCK_SCREEN)
+            }
+        }
 
         private const val PREFS = "routina_bubble"
         private const val KEY_X = "x"

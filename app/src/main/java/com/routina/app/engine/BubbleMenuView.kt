@@ -118,9 +118,9 @@ class BubbleDrawable(private val lineWidth: Float) : Drawable() {
 
 /**
  * Dot 的放射選單：點 Dot 後，選項繞著它彈出來，再點一顆就選它，點別處關掉。
- * 選項比一次看得到的多時變成轉盤：上下滑，選項循環轉。
+ * 上下滑可以把任何一個拉到正中間；選項比一次看得到的多時，離中間遠的先不顯示。清單有頭有尾，不循環。
  *
- * [anchorX]／[anchorY] 是 Dot 中心的螢幕座標。[bars] 是文字條樣式：
+ * [anchorX]／[anchorY] 是 Dot 中心的螢幕座標。[startAtEnd]＝圓球放不下時先顯示最後面那幾顆。[bars] 是文字條樣式：
  * 選項畫成一條一條的長條上下疊著，正中間那條亮色凸出來，名字長也看得完。
  */
 @SuppressLint("ViewConstructor")
@@ -132,10 +132,12 @@ class BubbleMenuView(
     private val bars: Boolean = false,
     private val onPick: (Int) -> Unit,
     private val onLongPick: ((Int) -> Unit)? = null,
+    startAtEnd: Boolean = false,
     private val onDismiss: () -> Unit
 ) : View(context) {
 
-    enum class Icon { RECORD, PLAY, LIST, APP, MORE }
+    /** [NONE]＝只有名字；[ADD]＝小一號的「+」 */
+    enum class Icon { RECORD, PLAY, APP, MORE, ADD, NONE }
 
     /** 一顆選項：上面是圖示（這顆是做什麼的），下面是名字 */
     /** [image] 有給就拿它當底圖，蓋過 [color] */
@@ -145,14 +147,14 @@ class BubbleMenuView(
     private val scale = resources.displayMetrics.density
     private val bubbleR = AppSettings.bubbleSize * scale / 2
     private val itemR = 32 * scale
-    private val ringR = 122 * scale
+    private val ringR = 148 * scale
     private val edge = itemR + 8 * scale
     private val barW = min(250 * scale, resources.displayMetrics.widthPixels * 0.68f)
     private val barH = 46 * scale
     private val rowH = barH + 10 * scale
     private val barRect = RectF()
     // 一次完整看得到幾個；文字條取單數，正中間剛好有一條
-    private val visible = if (bars) 5 else 4
+    private val visible = 5
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val imageShaders = items.map { item ->
@@ -186,7 +188,7 @@ class BubbleMenuView(
     // 正中間是第幾個位置
     private val middle = (min(items.size, visible) - 1) / 2f
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
-    // 弧線上相鄰兩顆的距離：手指滑這麼遠，轉盤就轉一格
+    // 弧線上相鄰兩顆的距離：手指滑這麼遠，清單就走一格
     private val itemGap = if (bars) rowH else ringR * Math.toRadians(STEP_DEGREES.toDouble()).toFloat()
 
     /** 畫面上的一顆：第幾個選項、圓心、大小比例（轉到弧線兩端時縮小淡出） */
@@ -198,7 +200,12 @@ class BubbleMenuView(
     private val longPress = Runnable {
         if (pressed >= 0 && !dragging) onLongPick?.invoke(pressed)
     }
-    private var scroll = 0f
+    // 文字條一打開，第一條就在正中間；圓球放不下時照 startAtEnd 先看到最前面或最後面那幾顆
+    private var scroll = when {
+        bars -> -middle
+        startAtEnd -> (items.size - visible).coerceAtLeast(0).toFloat()
+        else -> 0f
+    }
     private var downY = 0f
     private var downScroll = 0f
     private var dragging = false
@@ -224,10 +231,15 @@ class BubbleMenuView(
         val onRight = anchorX > w / 2f
         val centerY = if (h > 2 * (ringR + edge)) anchorY.coerceIn(ringR + edge, h - ringR - edge) else h / 2f
         return items.indices.mapNotNull { i ->
-            // 離扇形正中間幾格；轉盤時繞一圈接回來
-            val offset = wheelOffset(i - scroll - middle, if (wheel) items.size else 0)
-            // 不是轉盤時全部都在畫面上，拉動也不縮小
-            val size = if (wheel) wheelSize(offset, middle) else 1f
+            // 離正中間幾格
+            val offset = i - scroll - middle
+            val size = when {
+                // 圓球：弧線只有半圈，轉到上下兩端（離中間 3 格＝90 度）前就要縮到沒有，不然會繞到 Dot 後面疊在一起
+                !bars -> wheelSize(offset, BALL_REACH)
+                wheel -> wheelSize(offset, middle)
+                // 文字條不多時全部都在畫面上，拉動也不縮小
+                else -> 1f
+            }
             if (size <= 0f) return@mapNotNull null
             if (bars) {
                 // 一條一條上下疊，左右位置畫的時候才算（見 barBounds）
@@ -262,13 +274,8 @@ class BubbleMenuView(
                 if (dragging) {
                     pressed = -1
                     val moved = -(event.y - downY) / itemGap
-                    scroll = when {
-                        wheel -> downScroll + moved
-                        // 文字條不夠多、不循環時，還是可以把最遠的那條拉到正中間
-                        bars -> (downScroll + moved).coerceIn(-middle, middle)
-                        // 圓球排在弧線上拉不遠，跟著手指動一點，放開彈回去
-                        else -> (moved * 0.3f).coerceIn(-0.5f, 0.5f)
-                    }
+                    // 最前面和最後面的都可以拉到正中間，再過去就停住
+                    scroll = (downScroll + moved).coerceIn(-middle, items.size - 1 - middle)
                 } else {
                     val now = hit(event)
                     if (now != pressed) removeCallbacks(longPress)
@@ -303,12 +310,8 @@ class BubbleMenuView(
             }
         }?.index ?: -1
 
-    private fun snapTarget(): Float = when {
-        wheel -> Math.round(scroll).toFloat()
-        // 停在「某一條剛好在正中間」的位置
-        bars -> Math.round(scroll + middle) - middle
-        else -> 0f
-    }
+    // 文字條停在「某一條剛好在正中間」的位置；圓球拉多少就停在那裡
+    private fun snapTarget(): Float = if (bars) Math.round(scroll + middle) - middle else scroll
 
     override fun onDetachedFromWindow() {
         // 選單被別的事關掉時手指可能還按著，長按不能在那之後才跳出來
@@ -344,7 +347,8 @@ class BubbleMenuView(
                 drawBar(canvas, spot, x, y)
                 return@forEach
             }
-            val r = itemR * (if (i == pressed) 1.12f else 1f) * progress.coerceIn(0f, 1f) * spot.size
+            val small = if (items[i].icon == Icon.ADD) 0.55f else 1f
+            val r = itemR * (if (i == pressed) 1.12f else 1f) * progress.coerceIn(0f, 1f) * spot.size * small
             fill.color = items[i].color
             fill.shader = imageShader(i, x - r, y - r, 2 * r, 2 * r)
             canvas.drawCircle(x, y, r, fill)
@@ -356,11 +360,14 @@ class BubbleMenuView(
             }
             if (i == pressed) canvas.drawCircle(x, y, r, ring)
             if (progress > 0.6f && spot.size > 0.8f) {
-                // 沒有名字的那顆，圖示放正中間
+                // 沒有名字的那顆，圖示放正中間；沒有圖示的，名字放正中間
                 drawIcon(canvas, items[i].icon, x, if (items[i].label.isEmpty()) y else y - 9 * scale)
                 val label = labels[i]
                 canvas.save()
-                canvas.translate(x - label.width / 2f, y + 4 * scale)
+                canvas.translate(
+                    x - label.width / 2f,
+                    if (items[i].icon == Icon.NONE) y - label.height / 2f else y + 4 * scale
+                )
                 label.draw(canvas)
                 canvas.restore()
             }
@@ -468,14 +475,12 @@ class BubbleMenuView(
                 iconPaint.strokeWidth = 2 * scale
                 canvas.drawCircle(cx, cy, s, iconPaint)
             }
-            Icon.LIST -> {
-                iconPaint.style = Paint.Style.STROKE
+            Icon.ADD -> {
                 iconPaint.strokeWidth = 2.5f * scale
-                for (row in -1..1) {
-                    val y = cy + row * s * 0.7f
-                    canvas.drawLine(cx - s, y, cx + s, y, iconPaint)
-                }
+                canvas.drawLine(cx - s * 0.8f, cy, cx + s * 0.8f, cy, iconPaint)
+                canvas.drawLine(cx, cy - s * 0.8f, cx, cy + s * 0.8f, iconPaint)
             }
+            Icon.NONE -> Unit
             Icon.MORE -> for (dot in -1..1) canvas.drawCircle(cx + dot * s, cy, s * 0.28f, iconPaint)
             Icon.APP -> {
                 iconPaint.style = Paint.Style.STROKE
@@ -489,6 +494,8 @@ class BubbleMenuView(
     }
 
     companion object {
-        private const val STEP_DEGREES = 38f
+        private const val STEP_DEGREES = 30f
+        // 圓球離中間 2 格內是完整大小，再往外縮小，到 3 格剛好沒有
+        private const val BALL_REACH = 1.5f
     }
 }

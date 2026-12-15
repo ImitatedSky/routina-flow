@@ -273,6 +273,46 @@ fun SettingsScreen(
                     AppSettings.macroTextList
                 ) { AppSettings.setMacroTextList(context, it) }
                 BubbleChoiceRow(
+                    "選單開頭",
+                    listOf(true to "下面", false to "上面"),
+                    AppSettings.dotMenuFromBottom
+                ) { AppSettings.setDotMenuFromBottom(context, it) }
+                // 點兩下可以選的：手機功能、操作、程序，跟 Dot 上的快捷是同一批
+                val doubleTapChoices = listOf("" to "不使用") +
+                    MacroService.GLOBAL_SHORTCUTS.map { it.key to it.value.first } +
+                    routines.map { "r:${it.id}" to it.name.ifBlank { "未命名" } }
+                var pickDoubleTap by remember { mutableStateOf(false) }
+                ActionRow(
+                    icon = Icons.Filled.TouchApp,
+                    title = "點兩下 Dot",
+                    description = doubleTapChoices.firstOrNull { it.first == AppSettings.dotDoubleTap }?.second ?: "不使用",
+                    onClick = { pickDoubleTap = true }
+                )
+                if (pickDoubleTap) {
+                    AlertDialog(
+                        onDismissRequest = { pickDoubleTap = false },
+                        title = { Text("點兩下 Dot") },
+                        text = {
+                            Column(Modifier.verticalScroll(rememberScrollState())) {
+                                doubleTapChoices.forEach { (key, name) ->
+                                    Text(
+                                        name,
+                                        fontWeight = if (key == AppSettings.dotDoubleTap) FontWeight.Bold else null,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                AppSettings.setDotDoubleTap(context, key)
+                                                pickDoubleTap = false
+                                            }
+                                            .padding(vertical = 12.dp)
+                                    )
+                                }
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = { pickDoubleTap = false }) { Text("取消") } }
+                    )
+                }
+                BubbleChoiceRow(
                     "操作執行中碰到螢幕",
                     listOf(false to "繼續", true to "停下來"),
                     AppSettings.macroStopOnTouch
@@ -280,8 +320,8 @@ fun SettingsScreen(
                 RowDivider()
                 InfoRow(
                     title = "怎麼錄製？",
-                    body = "Dot →「錄製」，照平常點、滑手機，按「完成」或音量下鍵結束，取個名字就存好了。" +
-                        "之後從 Dot 的「操作」點那一顆（超過四個可以上下滑著轉），設定次數、間隔、速度再開始。" +
+                    body = "Dot →「操作」→「錄製」，照平常點、滑手機，按「完成」或音量下鍵結束，取個名字就存好了。" +
+                        "之後從 Dot 的「操作」點那一顆（多了可以上下滑），設定次數、間隔、速度再開始。" +
                         "只錄單指；螢幕方向要和錄的時候一樣。"
                 )
             }
