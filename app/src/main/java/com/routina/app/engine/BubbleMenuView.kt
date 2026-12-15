@@ -5,11 +5,13 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.ColorFilter
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.drawable.Drawable
 import android.text.Layout
 import android.text.StaticLayout
@@ -334,17 +336,27 @@ class BubbleMenuView(
         if (barRect.width() <= 0f) return
         val focus = focus(spot)
         val corner = 14 * scale * spot.size
-        // 正中間那條是亮的，越往外越暗；不用半透明，底下的畫面才不會透上來
+        // 正中間那條是亮的，越往外越暗
         val dim = ColorUtils.blendARGB(items[spot.index].color, MacroUi.INK, 0.22f * abs(spot.offset).coerceAtMost(3f))
-        fill.color = ColorUtils.blendARGB(dim, MacroUi.CREAM, focus)
+        val color = ColorUtils.blendARGB(dim, MacroUi.CREAM, focus)
+        // 放字的那一端是實的，往 Dot／螢幕邊那一端漸漸變透明
+        val onRight = anchorX > width / 2f
+        fill.shader = LinearGradient(
+            if (onRight) barRect.left else barRect.right, 0f,
+            if (onRight) barRect.right else barRect.left, 0f,
+            intArrayOf(color, color, ColorUtils.setAlphaComponent(color, 40)),
+            floatArrayOf(0f, 0.4f, 1f), Shader.TileMode.CLAMP
+        )
         canvas.drawRoundRect(barRect, corner, corner, fill)
+        fill.shader = null
         if (spot.index == pressed) {
             ring.color = MacroUi.TERRA
             canvas.drawRoundRect(barRect, corner, corner, ring)
         }
         if (progress > 0.6f && spot.size > 0.8f) {
             val label = labels[spot.index]
-            text.color = ColorUtils.blendARGB(Color.WHITE, MacroUi.INK, focus)
+            // 轉到一半時兩個顏色都是灰的會看不到字，所以過半就直接換
+            text.color = if (focus > 0.5f) MacroUi.INK else Color.WHITE
             canvas.save()
             canvas.clipRect(barRect)
             canvas.translate(barRect.left.coerceAtLeast(0f) + 18 * scale, y - label.height / 2f)
