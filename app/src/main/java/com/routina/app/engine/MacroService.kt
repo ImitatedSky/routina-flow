@@ -250,7 +250,7 @@ class MacroService : AccessibilityService() {
             when (items[index].icon) {
                 BubbleMenuView.Icon.RECORD -> startRecording()
                 BubbleMenuView.Icon.PLAY -> openMacroWheel()
-                BubbleMenuView.Icon.LIST -> panels.showRoutineList()
+                BubbleMenuView.Icon.LIST -> openRoutineWheel()
                 BubbleMenuView.Icon.APP -> openApp()
             }
         }
@@ -265,6 +265,16 @@ class MacroService : AccessibilityService() {
             BubbleMenuView.Item(it.name.ifBlank { "未命名" }, MacroUi.SLATE, BubbleMenuView.Icon.PLAY)
         }
         showFan(items, bars = AppSettings.macroTextList) { index -> panels.showRunPanel(macros[index].id) }
+    }
+
+    private fun openRoutineWheel() {
+        closeMenu()
+        val routines = RoutineRepository.get(this).routines.value.filter { macroOf(it) == null }
+        if (routines.isEmpty()) return toast("Flow 裡還沒有例行程序")
+        val items = routines.map {
+            BubbleMenuView.Item(it.name.ifBlank { "未命名" }, MacroUi.SAGE, BubbleMenuView.Icon.LIST)
+        }
+        showFan(items, bars = AppSettings.macroTextList) { index -> RunFromOutside.run(this, routines[index].id) }
     }
 
     private fun showFan(items: List<BubbleMenuView.Item>, bars: Boolean = false, onPick: (Int) -> Unit) {

@@ -249,8 +249,8 @@ fun SettingsScreen(
                 ) { AppSettings.setBubbleOpacity(context, it) }
                 RowDivider()
                 BubbleChoiceRow(
-                    "操作清單樣式",
-                    listOf(false to "圓球", true to "文字條"),
+                    "清單樣式",
+                    listOf(true to "文字條", false to "圓球"),
                     AppSettings.macroTextList
                 ) { AppSettings.setMacroTextList(context, it) }
                 BubbleChoiceRow(

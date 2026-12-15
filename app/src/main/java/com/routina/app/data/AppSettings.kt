@@ -80,7 +80,7 @@ object AppSettings {
         private set
 
     /** Dot 的「操作」清單樣式：true＝文字條（名字看得完），false＝圓球 */
-    var macroTextList by mutableStateOf(false)
+    var macroTextList by mutableStateOf(true)
         private set
 
     private var loaded = false
@@ -102,7 +102,7 @@ object AppSettings {
         bubbleSize = p.getInt(KEY_BUBBLE_SIZE, DEFAULT_BUBBLE_SIZE)
         bubbleOpacity = p.getInt(KEY_BUBBLE_OPACITY, DEFAULT_BUBBLE_OPACITY)
         macroStopOnTouch = p.getBoolean(KEY_MACRO_STOP_ON_TOUCH, false)
-        macroTextList = p.getBoolean(KEY_MACRO_TEXT_LIST, false)
+        macroTextList = p.getBoolean(KEY_MACRO_TEXT_LIST, true)
         loaded = true
     }
 

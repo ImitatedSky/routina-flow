@@ -3,14 +3,11 @@ package com.routina.app.engine
 import android.annotation.SuppressLint
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
-import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
-import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
-import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.routina.app.data.RoutineRepository
@@ -47,20 +44,6 @@ internal class MacroPanels(private val host: MacroService) {
 
 
     /** Flow 裡其他的例行程序：點一格就執行 */
-    fun showRoutineList() {
-        val routines = RoutineRepository.get(host).routines.value
-            .filter { MacroService.macroOf(it) == null }
-        val list = column()
-        if (routines.isEmpty()) list.addView(caption("Flow 裡還沒有例行程序"))
-        list.addView(GridPager(host, MacroUi.SAGE, routines.map { routine ->
-            routine.name.ifBlank { "未命名" } to {
-                host.closeMenu()
-                RunFromOutside.run(host, routine.id)
-            }
-        }))
-        host.showCard(list)
-    }
-
     // ---------- 說明 ----------
 
     /** Dot 的手勢看不出來，第一次打開時先講一遍 */
@@ -72,7 +55,7 @@ internal class MacroPanels(private val host: MacroService) {
         list.addView(caption("選單裡"))
         list.addView(guideRow("錄製", "把接下來的點擊和滑動錄下來"))
         list.addView(guideRow("操作", "錄好的操作；點一顆設定次數、循環、速度再開始，超過四個上下滑著轉"))
-        list.addView(guideRow("程序", "Flow 裡的例行程序；點一格就執行"))
+        list.addView(guideRow("程序", "Flow 裡的例行程序；點一個就執行"))
         list.addView(guideRow("Flow", "打開 Routina Flow"))
         list.addView(caption("重播或錄製中，按音量下鍵隨時停止"))
         list.addView(block("知道了", MacroUi.SAGE) { host.openMenu() })
@@ -334,98 +317,5 @@ internal class MacroPanels(private val host: MacroService) {
         layoutParams = LinearLayout.LayoutParams(host.dp(38), host.dp(38))
         setOnClickListener { onStep(1) }
         setOnLongClickListener { onStep(10); true }
-    }
-}
-
-/**
- * 九宮格分頁：一頁 3×3 個圓角色塊，超過九個就左右滑換頁，下面的小圓點標出第幾頁。
- * [items] 是每一格的名字與點下去要做的事。
- */
-@SuppressLint("ViewConstructor")
-internal class GridPager(
-    private val host: MacroService,
-    private val color: Int,
-    private val items: List<Pair<String, () -> Unit>>
-) : LinearLayout(host) {
-
-    private val pages = (items.size + PER_PAGE - 1) / PER_PAGE
-    private var page = 0
-    private val grid = GridLayout(host).apply { columnCount = 3 }
-    private val dots = TextView(host).apply {
-        setTextColor(MacroUi.MUTED)
-        textSize = 12f
-        gravity = Gravity.CENTER
-        setPadding(0, host.dp(6), 0, 0)
-    }
-    private var downX = 0f
-
-    init {
-        orientation = VERTICAL
-        gravity = Gravity.CENTER_HORIZONTAL
-        setPadding(0, host.dp(6), 0, host.dp(6))
-        // 寬度固定三格，沒滿的那一頁格子才會從左邊排起
-        val cell = host.dp(CELL_DP) + 2 * host.dp(MARGIN_DP)
-        addView(grid, LayoutParams(3 * cell, LayoutParams.WRAP_CONTENT))
-        if (pages > 1) {
-            // 有分頁時高度固定三列，換到沒滿的最後一頁卡片才不會跳
-            grid.minimumHeight = 3 * cell
-            addView(dots, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        }
-        showPage()
-    }
-
-    private fun showPage() {
-        grid.removeAllViews()
-        items.drop(page * PER_PAGE).take(PER_PAGE).forEach { (label, onClick) ->
-            grid.addView(TextView(host).apply {
-                text = label
-                setTextColor(Color.WHITE)
-                textSize = 13f
-                gravity = Gravity.CENTER
-                maxLines = 3
-                ellipsize = TextUtils.TruncateAt.END
-                background = roundedBg(color, host.dp(14).toFloat())
-                setPadding(host.dp(6), host.dp(6), host.dp(6), host.dp(6))
-                // 明講靠上對齊，不然 GridLayout 會照文字基線排，行數不同的格子會歪掉
-                val top = GridLayout.spec(GridLayout.UNDEFINED, GridLayout.TOP)
-                val start = GridLayout.spec(GridLayout.UNDEFINED, GridLayout.START)
-                layoutParams = GridLayout.LayoutParams(top, start).apply {
-                    width = host.dp(CELL_DP)
-                    height = host.dp(CELL_DP)
-                    val m = host.dp(MARGIN_DP)
-                    setMargins(m, m, m, m)
-                }
-                setOnClickListener { onClick() }
-            })
-        }
-        dots.text = (0 until pages).joinToString(" ") { if (it == page) "●" else "○" }
-    }
-
-    // 手指橫向滑超過一段距離就當成換頁，不讓格子把它當成點擊
-    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) downX = event.x
-        return event.actionMasked == MotionEvent.ACTION_MOVE && isSwipe(event)
-    }
-
-    // 從格子之間的空白起手時事件直接到這裡，所以放開時再判斷一次
-    @SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) downX = event.x
-        if (event.actionMasked == MotionEvent.ACTION_UP && isSwipe(event)) {
-            val next = (page + if (event.x < downX) 1 else -1).coerceIn(0, pages - 1)
-            if (next != page) {
-                page = next
-                showPage()
-            }
-        }
-        return true
-    }
-
-    private fun isSwipe(event: MotionEvent) = pages > 1 && abs(event.x - downX) > host.touchSlop * 2
-
-    private companion object {
-        const val PER_PAGE = 9
-        const val CELL_DP = 80
-        const val MARGIN_DP = 3
     }
 }
