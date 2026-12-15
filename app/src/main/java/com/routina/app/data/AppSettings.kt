@@ -1,6 +1,10 @@
 package com.routina.app.data
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import java.io.File
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -11,8 +15,8 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
 /** Dot 的外框形狀 */
 enum class BubbleShape { CIRCLE, ROUNDED, SQUARE }
 
-/** Dot 裡面畫什麼：四象限、純白、圓環 */
-enum class BubbleIcon { QUADRANT, PLAIN, RING }
+/** Dot 裡面畫什麼：四象限、純白、圓環、自己選的圖片 */
+enum class BubbleIcon { QUADRANT, PLAIN, RING, IMAGE }
 
 /**
  * 使用者偏好的唯一來源。
@@ -35,11 +39,13 @@ object AppSettings {
     private const val KEY_BUBBLE_SIZE = "bubble_size"
     private const val KEY_BUBBLE_OPACITY = "bubble_opacity"
     private const val KEY_MACRO_STOP_ON_TOUCH = "macro_stop_on_touch"
+    private const val KEY_MACRO_TEXT_LIST = "macro_text_list"
 
     /** Dot 的大小（dp）與不透明度（%）可選值 */
     val BUBBLE_SIZE_CHOICES = listOf(36, 44, 56, 68)
     val BUBBLE_OPACITY_CHOICES = listOf(30, 50, 70, 90)
     const val DEFAULT_BUBBLE_SIZE = 44
+    private const val IMAGE_PX = 256
     const val DEFAULT_BUBBLE_OPACITY = 90
 
     /** 紀錄保留上限的可選值；上限有意不做成無限，紀錄只用來回頭查一兩件事 */
@@ -69,6 +75,14 @@ object AppSettings {
     var macroStopOnTouch by mutableStateOf(false)
         private set
 
+    /** 使用者選來當 Dot 圖示的圖片（已裁成正方形縮小），沒選過是 null */
+    var bubbleImage: Bitmap? = null
+        private set
+
+    /** Dot 的「操作」清單樣式：true＝文字條（名字看得完），false＝圓球 */
+    var macroTextList by mutableStateOf(false)
+        private set
+
     private var loaded = false
 
     /** App 啟動時載入一次；重複呼叫安全 */
@@ -84,9 +98,11 @@ object AppSettings {
             .getOrDefault(BubbleShape.CIRCLE)
         bubbleIcon = runCatching { BubbleIcon.valueOf(p.getString(KEY_BUBBLE_ICON, null) ?: "") }
             .getOrDefault(BubbleIcon.QUADRANT)
+        bubbleImage = BitmapFactory.decodeFile(imageFile(context).path)
         bubbleSize = p.getInt(KEY_BUBBLE_SIZE, DEFAULT_BUBBLE_SIZE)
         bubbleOpacity = p.getInt(KEY_BUBBLE_OPACITY, DEFAULT_BUBBLE_OPACITY)
         macroStopOnTouch = p.getBoolean(KEY_MACRO_STOP_ON_TOUCH, false)
+        macroTextList = p.getBoolean(KEY_MACRO_TEXT_LIST, false)
         loaded = true
     }
 
@@ -120,6 +136,32 @@ object AppSettings {
         edit(context) { putString(KEY_BUBBLE_ICON, icon.name) }
     }
 
+    /** 把選的圖片裁成正方形、縮小存進 App 自己的資料夾，並切到圖片圖示；讀不了回 false */
+    fun setBubbleImage(context: Context, uri: Uri): Boolean {
+        val resolver = context.contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching { resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } }
+        // 先粗略縮小再讀，大照片才不會吃光記憶體
+        var sample = 1
+        while (minOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= IMAGE_PX) sample *= 2
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        val source = runCatching {
+            resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+        }.getOrNull() ?: return false
+        val side = minOf(source.width, source.height)
+        val square = Bitmap.createBitmap(source, (source.width - side) / 2, (source.height - side) / 2, side, side)
+        val image = Bitmap.createScaledBitmap(square, IMAGE_PX, IMAGE_PX, true)
+        val saved = runCatching {
+            imageFile(context).outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }.getOrDefault(false)
+        if (!saved) return false
+        bubbleImage = image
+        setBubbleIcon(context, BubbleIcon.IMAGE)
+        return true
+    }
+
+    private fun imageFile(context: Context) = File(context.applicationContext.filesDir, "dot_icon.png")
+
     fun setBubbleSize(context: Context, dp: Int) {
         bubbleSize = dp
         edit(context) { putInt(KEY_BUBBLE_SIZE, dp) }
@@ -133,6 +175,11 @@ object AppSettings {
     fun setMacroStopOnTouch(context: Context, stop: Boolean) {
         macroStopOnTouch = stop
         edit(context) { putBoolean(KEY_MACRO_STOP_ON_TOUCH, stop) }
+    }
+
+    fun setMacroTextList(context: Context, text: Boolean) {
+        macroTextList = text
+        edit(context) { putBoolean(KEY_MACRO_TEXT_LIST, text) }
     }
 
     private fun prefs(context: Context) =

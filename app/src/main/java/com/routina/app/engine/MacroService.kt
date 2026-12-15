@@ -264,16 +264,16 @@ class MacroService : AccessibilityService() {
         val items = macros.map {
             BubbleMenuView.Item(it.name.ifBlank { "未命名" }, MacroUi.SLATE, BubbleMenuView.Icon.PLAY)
         }
-        showFan(items) { index -> panels.showRunPanel(macros[index].id) }
+        showFan(items, bars = AppSettings.macroTextList) { index -> panels.showRunPanel(macros[index].id) }
     }
 
-    private fun showFan(items: List<BubbleMenuView.Item>, onPick: (Int) -> Unit) {
+    private fun showFan(items: List<BubbleMenuView.Item>, bars: Boolean = false, onPick: (Int) -> Unit) {
         // 用 Dot 實際畫在螢幕上的位置，不靠存下來的座標
         val at = IntArray(2)
         (bubble ?: return).getLocationOnScreen(at)
         val half = dp(AppSettings.bubbleSize) / 2f
         val view = BubbleMenuView(
-            this, at[0] + half, at[1] + half, items,
+            this, at[0] + half, at[1] + half, items, bars,
             onPick = { index ->
                 closeMenu()
                 onPick(index)

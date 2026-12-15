@@ -72,6 +72,9 @@ fun SettingsScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val pickDotImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null && AppSettings.setBubbleImage(context, uri)) MacroService.instance?.restyleBubble()
+    }
     val routines by viewModel.routines.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -199,9 +202,15 @@ fun SettingsScreen(
                 ) { AppSettings.setBubbleShape(context, it) }
                 BubbleChoiceRow(
                     "圖示",
-                    listOf(BubbleIcon.QUADRANT to "四象限", BubbleIcon.RING to "圓環", BubbleIcon.PLAIN to "純白"),
+                    listOf(
+                        BubbleIcon.QUADRANT to "四象限", BubbleIcon.RING to "圓環",
+                        BubbleIcon.PLAIN to "純白", BubbleIcon.IMAGE to "圖片"
+                    ),
                     AppSettings.bubbleIcon
-                ) { AppSettings.setBubbleIcon(context, it) }
+                ) {
+                    // 選「圖片」先去挑圖，挑好才切過去；已經是圖片時再點一次＝換一張
+                    if (it == BubbleIcon.IMAGE) pickDotImage.launch("image/*") else AppSettings.setBubbleIcon(context, it)
+                }
                 BubbleChoiceRow(
                     "大小",
                     AppSettings.BUBBLE_SIZE_CHOICES.zip(listOf("小", "中", "大", "特大")),
@@ -213,6 +222,11 @@ fun SettingsScreen(
                     AppSettings.bubbleOpacity
                 ) { AppSettings.setBubbleOpacity(context, it) }
                 RowDivider()
+                BubbleChoiceRow(
+                    "操作清單樣式",
+                    listOf(false to "圓球", true to "文字條"),
+                    AppSettings.macroTextList
+                ) { AppSettings.setMacroTextList(context, it) }
                 BubbleChoiceRow(
                     "操作執行中碰到螢幕",
                     listOf(false to "繼續", true to "停下來"),
