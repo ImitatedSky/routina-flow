@@ -82,6 +82,9 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.routina.app.engine.MacroService
+import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -160,6 +163,9 @@ fun HomeScreen(
 
     // 非 null＝正在確認刪除哪一支（從編輯模式的角標點進來）
     var deleteTarget by remember { mutableStateOf<Routine?>(null) }
+    // 首頁分兩頁：自己排的程序、Dot 錄的操作
+    var showMacros by rememberSaveable { mutableStateOf(false) }
+    var editMode by remember { mutableStateOf(false) }
     val notify: (String) -> Unit = { message ->
         scope.launch { snackbarHostState.showSnackbar(message) }
     }
@@ -494,10 +500,41 @@ fun HomeScreen(
                 // 清單與格狀都可長按拖曳排序；只有搜尋（過濾）時停用——過濾清單上排序無意義
                 val reorderEnabled = trimmed.isEmpty()
 
-                val filtered = if (trimmed.isEmpty()) {
-                    routines
-                } else {
-                    routines.filter { routineSearchText(it).contains(trimmed, ignoreCase = true) }
+                val (macros, programs) = routines.partition { MacroService.macroOf(it) != null }
+                // 兩種都有才需要分頁；搜尋時兩邊一起找
+                val tabs = macros.isNotEmpty() && programs.isNotEmpty()
+                val filtered = when {
+                    trimmed.isNotEmpty() -> routines.filter { routineSearchText(it).contains(trimmed, ignoreCase = true) }
+                    !tabs -> routines
+                    showMacros -> macros
+                    else -> programs
+                }
+                // 畫面上的位置換回整份清單裡的位置再存
+                val reorder: (Int, Int) -> Unit = { from, to ->
+                    viewModel.reorder(routines.indexOf(filtered[from]), routines.indexOf(filtered[to]))
+                }
+
+                if (trimmed.isEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (tabs) {
+                            FilterChip(
+                                selected = !showMacros,
+                                onClick = { showMacros = false },
+                                label = { Text("程序 ${programs.size}") }
+                            )
+                            FilterChip(
+                                selected = showMacros,
+                                onClick = { showMacros = true },
+                                label = { Text("操作 ${macros.size}") }
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { editMode = !editMode }) { Text(if (editMode) "完成" else "編輯") }
+                    }
                 }
 
                 if (filtered.isEmpty()) {
@@ -548,7 +585,9 @@ fun HomeScreen(
                         sunLocation = sunLocation,
                         permSnapshot = permSnapshot,
                         reorderEnabled = reorderEnabled,
-                        onReorderCommit = { from, to -> viewModel.reorder(from, to) },
+                        onReorderCommit = reorder,
+                        editMode = editMode,
+                        onEditMode = { editMode = it },
                         onEdit = onEdit,
                         onToggle = { id, enabled -> viewModel.setEnabled(id, enabled) },
                         onRunNow = runNow,
@@ -560,7 +599,9 @@ fun HomeScreen(
                         items = filtered,
                         sunLocation = sunLocation,
                         reorderEnabled = reorderEnabled,
-                        onReorderCommit = { from, to -> viewModel.reorder(from, to) },
+                        onReorderCommit = reorder,
+                        editMode = editMode,
+                        onEditMode = { editMode = it },
                         onEdit = onEdit,
                         onToggle = { id, enabled -> viewModel.setEnabled(id, enabled) },
                         onRunNow = runNow,
@@ -929,11 +970,11 @@ private fun RoutineListView(
     onToggle: (String, Boolean) -> Unit,
     onRunNow: (Routine) -> Unit,
     onDelete: (Routine) -> Unit,
+    editMode: Boolean,
+    onEditMode: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
-    // 編輯模式:與格狀一致——長按拿起即進入,點空白處才結束。刪除角標只在這個模式出現
-    var editMode by remember { mutableStateOf(false) }
     // 本地順序鏡像：拖曳期間即時重排讓動畫流暢，放開才落地
     var ordered by remember { mutableStateOf(items) }
     LaunchedEffect(items) { ordered = items }
@@ -949,7 +990,7 @@ private fun RoutineListView(
         // 編輯模式下點列以外的空白處即結束(與格狀一致)
         modifier = modifier.then(
             if (editMode) {
-                Modifier.pointerInput(Unit) { detectTapGestures { editMode = false } }
+                Modifier.pointerInput(Unit) { detectTapGestures { onEditMode(false) } }
             } else {
                 Modifier
             }
@@ -959,8 +1000,15 @@ private fun RoutineListView(
     ) {
         items(ordered, key = { it.id }) { routine ->
             ReorderableItem(reorderableState, key = routine.id) { isDragging ->
+                val commit = {
+                    val fromIdx = items.indexOfFirst { it.id == routine.id }
+                    val toIdx = ordered.indexOfFirst { it.id == routine.id }
+                    if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) onReorderCommit(fromIdx, toIdx)
+                }
                 RoutineListRow(
                     routine = routine,
+                    // 編輯模式右邊換成握把，按著就能直接拖，不用等長按
+                    editHandle = if (editMode && reorderEnabled) Modifier.draggableHandle(onDragStopped = commit) else null,
                     lastLog = logs.firstOrNull { it.routineId == routine.id },
                     sunLocation = sunLocation,
                     permIssues = missingPermissions(routine, permSnapshot),
@@ -970,7 +1018,7 @@ private fun RoutineListView(
                         enabled = reorderEnabled,
                         // 震動與進入編輯模式都由 onLongPress 負責（原地長按也要生效），
                         // 這裡只補上「直接拖走、沒觸發到長按回呼」的情況
-                        onDragStarted = { editMode = true },
+                        onDragStarted = { onEditMode(true) },
                         onDragStopped = {
                             val fromIdx = items.indexOfFirst { it.id == routine.id }
                             val toIdx = ordered.indexOfFirst { it.id == routine.id }
@@ -982,7 +1030,7 @@ private fun RoutineListView(
                     onClick = { onEdit(routine.id) },
                     onLongPress = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        editMode = true
+                        onEditMode(true)
                     },
                     onToggle = { onToggle(routine.id, it) },
                     onRunNow = { onRunNow(routine) },
@@ -1005,6 +1053,7 @@ private fun RoutineListRow(
     isDragging: Boolean,
     modifier: Modifier = Modifier,
     dragHandle: Modifier = Modifier,
+    editHandle: Modifier? = null,
     onClick: () -> Unit,
     onLongPress: (() -> Unit)? = null,
     onToggle: (Boolean) -> Unit,
@@ -1080,7 +1129,14 @@ private fun RoutineListRow(
                         .alpha(if (routine.enabled) 1f else 0.5f)
                 )
             }
-            if (routine.trigger is Trigger.Manual) {
+            if (editHandle != null) {
+                Icon(
+                    Icons.Filled.DragHandle,
+                    contentDescription = "拖曳排序",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = editHandle.padding(12.dp)
+                )
+            } else if (routine.trigger is Trigger.Manual) {
                 FilledTonalButton(onClick = onRunNow) {
                     Icon(
                         Icons.Filled.PlayArrow,
@@ -1113,11 +1169,11 @@ private fun RoutineGridView(
     onToggle: (String, Boolean) -> Unit,
     onRunNow: (Routine) -> Unit,
     onDelete: (Routine) -> Unit,
+    editMode: Boolean,
+    onEditMode: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val haptic = LocalHapticFeedback.current
-    // 編輯（排序）模式:開始拖曳即進入,其餘方塊持續抖動代表「還在編輯」,點空白處才結束
-    var editMode by remember { mutableStateOf(false) }
     // 本地順序鏡像:拖曳期間即時重排,放開才落地（與清單模式相同）
     var ordered by remember { mutableStateOf(items) }
     LaunchedEffect(items) { ordered = items }
@@ -1138,7 +1194,7 @@ private fun RoutineGridView(
         // 編輯模式下,點方塊以外的空白處即結束抖動（點方塊本身仍是進入編輯）
         modifier = modifier.then(
             if (editMode) {
-                Modifier.pointerInput(Unit) { detectTapGestures { editMode = false } }
+                Modifier.pointerInput(Unit) { detectTapGestures { onEditMode(false) } }
             } else {
                 Modifier
             }
@@ -1160,7 +1216,7 @@ private fun RoutineGridView(
                         enabled = reorderEnabled,
                         // 震動與進入編輯模式都由 onLongPress 負責（原地長按也要生效），
                         // 這裡只補上「直接拖走、沒觸發到長按回呼」的情況
-                        onDragStarted = { editMode = true },
+                        onDragStarted = { onEditMode(true) },
                         onDragStopped = {
                             val fromIdx = items.indexOfFirst { it.id == routine.id }
                             val toIdx = ordered.indexOfFirst { it.id == routine.id }
@@ -1172,7 +1228,7 @@ private fun RoutineGridView(
                     onClick = { onEdit(routine.id) },
                     onLongPress = {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        editMode = true
+                        onEditMode(true)
                     },
                     onToggle = { onToggle(routine.id, it) },
                     onRunNow = { onRunNow(routine) },
