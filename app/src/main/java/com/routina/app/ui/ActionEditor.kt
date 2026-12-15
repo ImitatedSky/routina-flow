@@ -1429,7 +1429,7 @@ fun ActionEditDialog(
                     val seconds = current.strokes.sumOf { it.delayMs + it.durationMs } / 1000.0
                     Text(
                         "錄下的 ${current.strokes.size} 個觸控，約 ${"%.1f".format(seconds)} 秒。" +
-                            "要改步驟或等待時間，到小白點的「清單」點這筆操作 →「步驟」。\n\n" +
+                            "要改步驟或等待時間，到小白點的「操作」點這筆 →「步驟」。\n\n" +
                             "重播會點在當下的畫面上：從小白點、桌面小工具或觸發執行；" +
                             "在這裡按執行會點到 Routina 自己。",
                         style = MaterialTheme.typography.bodyMedium,

@@ -1,17 +1,22 @@
 package com.routina.app.engine
 
+import android.annotation.SuppressLint
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
+import android.widget.GridLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.routina.app.data.RoutineRepository
 import com.routina.app.model.MacroStroke
 import com.routina.app.model.Routine
+import kotlin.math.abs
 
 /** 小白點用的顏色，取自 Routina 圖示 */
 internal object MacroUi {
@@ -19,6 +24,8 @@ internal object MacroUi {
     val SLATE_LIGHT = Color.rgb(0x7D, 0x87, 0x8C)
     val SAGE = Color.rgb(0x8F, 0xA0, 0x8A)
     val TERRA = Color.rgb(0xDC, 0x90, 0x72)
+    val YELLOW = Color.rgb(0xE3, 0xBC, 0x80)
+    val YELLOW_DEEP = Color.rgb(0xC9, 0x9A, 0x55)
     val CREAM = Color.rgb(0xFC, 0xF7, 0xF3)
     val SAND = Color.rgb(0xEF, 0xE8, 0xE0)
     val INK = Color.rgb(0x2B, 0x30, 0x33)
@@ -43,12 +50,25 @@ internal class MacroPanels(private val host: MacroService) {
             .filter { MacroService.macroOf(it) != null }
         val list = column()
         if (macros.isEmpty()) list.addView(caption("還沒有錄製的操作"))
-        macros.forEach { routine ->
-            val run = host.runSettings(routine.id)
-            val times = if (run.times == 0) "循環" else "${run.times} 次"
-            list.addView(summaryRow(routine.name.ifBlank { "未命名" }, "$times　›") { showRunPanel(routine.id) })
-        }
+        list.addView(GridPager(host, MacroUi.SLATE, macros.map { routine ->
+            routine.name.ifBlank { "未命名" } to { showRunPanel(routine.id) }
+        }))
         list.addView(row("怎麼用？", MacroUi.MUTED) { showGuide() })
+        host.showCard(list)
+    }
+
+    /** Flow 裡其他的例行程序：點一格就執行 */
+    fun showRoutineList() {
+        val routines = RoutineRepository.get(host).routines.value
+            .filter { MacroService.macroOf(it) == null }
+        val list = column()
+        if (routines.isEmpty()) list.addView(caption("Flow 裡還沒有例行程序"))
+        list.addView(GridPager(host, MacroUi.SAGE, routines.map { routine ->
+            routine.name.ifBlank { "未命名" } to {
+                host.closeMenu()
+                RunFromOutside.run(host, routine.id)
+            }
+        }))
         host.showCard(list)
     }
 
@@ -59,12 +79,12 @@ internal class MacroPanels(private val host: MacroService) {
         val list = column()
         list.addView(caption("小白點怎麼用"))
         list.addView(guideRow("點一下", "打開選單，再點要的選項"))
-        list.addView(guideRow("按住再滑", "按住不放，滑到選項上放開，一步完成"))
-        list.addView(guideRow("直接拖", "換位置"))
+        list.addView(guideRow("拖曳", "換位置"))
         list.addView(caption("選單裡"))
-        list.addView(guideRow("● 錄製", "把接下來的點擊和滑動錄下來"))
-        list.addView(guideRow("▶ 名字", "再跑一次上次執行的那筆"))
-        list.addView(guideRow("☰ 清單", "所有操作；設定次數、循環、速度，改步驟"))
+        list.addView(guideRow("錄製", "把接下來的點擊和滑動錄下來"))
+        list.addView(guideRow("操作", "錄好的操作；點一格設定次數、循環、速度再開始"))
+        list.addView(guideRow("程序", "Flow 裡的例行程序；點一格就執行"))
+        list.addView(guideRow("Flow", "打開 Routina Flow"))
         list.addView(caption("重播或錄製中，按音量下鍵隨時停止"))
         list.addView(block("知道了", MacroUi.SAGE) { host.openMenu() })
         host.showCard(list)
@@ -245,26 +265,6 @@ internal class MacroPanels(private val host: MacroService) {
         setOnClickListener { onClick() }
     }
 
-    /** 左邊名字、右邊一小段摘要的列 */
-    private fun summaryRow(text: String, summary: String, onClick: () -> Unit) = LinearLayout(host).apply {
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(host.dp(20), host.dp(13), host.dp(20), host.dp(13))
-        addView(
-            TextView(context).apply {
-                this.text = text
-                setTextColor(MacroUi.INK)
-                textSize = 16f
-            },
-            LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        )
-        addView(TextView(context).apply {
-            this.text = summary
-            setTextColor(MacroUi.MUTED)
-            textSize = 14f
-        })
-        setOnClickListener { onClick() }
-    }
-
     /** 說明卡的一列：左邊是動作，右邊是它會怎樣 */
     private fun guideRow(action: String, result: String) = LinearLayout(host).apply {
         setPadding(host.dp(20), host.dp(7), host.dp(20), host.dp(7))
@@ -345,5 +345,98 @@ internal class MacroPanels(private val host: MacroService) {
         layoutParams = LinearLayout.LayoutParams(host.dp(38), host.dp(38))
         setOnClickListener { onStep(1) }
         setOnLongClickListener { onStep(10); true }
+    }
+}
+
+/**
+ * 九宮格分頁：一頁 3×3 個圓角色塊，超過九個就左右滑換頁，下面的小圓點標出第幾頁。
+ * [items] 是每一格的名字與點下去要做的事。
+ */
+@SuppressLint("ViewConstructor")
+internal class GridPager(
+    private val host: MacroService,
+    private val color: Int,
+    private val items: List<Pair<String, () -> Unit>>
+) : LinearLayout(host) {
+
+    private val pages = (items.size + PER_PAGE - 1) / PER_PAGE
+    private var page = 0
+    private val grid = GridLayout(host).apply { columnCount = 3 }
+    private val dots = TextView(host).apply {
+        setTextColor(MacroUi.MUTED)
+        textSize = 12f
+        gravity = Gravity.CENTER
+        setPadding(0, host.dp(6), 0, 0)
+    }
+    private var downX = 0f
+
+    init {
+        orientation = VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(0, host.dp(6), 0, host.dp(6))
+        // 寬度固定三格，沒滿的那一頁格子才會從左邊排起
+        val cell = host.dp(CELL_DP) + 2 * host.dp(MARGIN_DP)
+        addView(grid, LayoutParams(3 * cell, LayoutParams.WRAP_CONTENT))
+        if (pages > 1) {
+            // 有分頁時高度固定三列，換到沒滿的最後一頁卡片才不會跳
+            grid.minimumHeight = 3 * cell
+            addView(dots, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        }
+        showPage()
+    }
+
+    private fun showPage() {
+        grid.removeAllViews()
+        items.drop(page * PER_PAGE).take(PER_PAGE).forEach { (label, onClick) ->
+            grid.addView(TextView(host).apply {
+                text = label
+                setTextColor(Color.WHITE)
+                textSize = 13f
+                gravity = Gravity.CENTER
+                maxLines = 3
+                ellipsize = TextUtils.TruncateAt.END
+                background = roundedBg(color, host.dp(14).toFloat())
+                setPadding(host.dp(6), host.dp(6), host.dp(6), host.dp(6))
+                // 明講靠上對齊，不然 GridLayout 會照文字基線排，行數不同的格子會歪掉
+                val top = GridLayout.spec(GridLayout.UNDEFINED, GridLayout.TOP)
+                val start = GridLayout.spec(GridLayout.UNDEFINED, GridLayout.START)
+                layoutParams = GridLayout.LayoutParams(top, start).apply {
+                    width = host.dp(CELL_DP)
+                    height = host.dp(CELL_DP)
+                    val m = host.dp(MARGIN_DP)
+                    setMargins(m, m, m, m)
+                }
+                setOnClickListener { onClick() }
+            })
+        }
+        dots.text = (0 until pages).joinToString(" ") { if (it == page) "●" else "○" }
+    }
+
+    // 手指橫向滑超過一段距離就當成換頁，不讓格子把它當成點擊
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) downX = event.x
+        return event.actionMasked == MotionEvent.ACTION_MOVE && isSwipe(event)
+    }
+
+    // 從格子之間的空白起手時事件直接到這裡，所以放開時再判斷一次
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) downX = event.x
+        if (event.actionMasked == MotionEvent.ACTION_UP && isSwipe(event)) {
+            val next = (page + if (event.x < downX) 1 else -1).coerceIn(0, pages - 1)
+            if (next != page) {
+                page = next
+                showPage()
+            }
+        }
+        return true
+    }
+
+    private fun isSwipe(event: MotionEvent) = pages > 1 && abs(event.x - downX) > host.touchSlop * 2
+
+    private companion object {
+        const val PER_PAGE = 9
+        const val CELL_DP = 80
+        const val MARGIN_DP = 3
     }
 }

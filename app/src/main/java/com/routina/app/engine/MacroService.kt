@@ -13,13 +13,12 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
-import android.graphics.Point
 import android.graphics.drawable.GradientDrawable
+import android.graphics.Point
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -36,7 +35,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
-import com.routina.app.R
 import com.routina.app.data.AppSettings
 import com.routina.app.data.RoutineRepository
 import com.routina.app.model.Action
@@ -170,71 +168,44 @@ class MacroService : AccessibilityService() {
             y = bubbleY().coerceIn(0, (metrics.heightPixels - size).coerceAtLeast(0))
         }
         val view = ImageView(this).apply {
-            setImageResource(R.drawable.bubble_icon)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(dp(7), dp(7), dp(7), dp(7))
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.WHITE)
-                setStroke(dp(1), Color.argb(60, 0, 0, 0))
-            }
+            setImageDrawable(QuadrantDrawable(dp(1).toFloat()))
             alpha = 0.9f
             contentDescription = "Routina 小白點"
         }
 
-        // 馬上拖＝搬位置；按住不動一下＝選單彈出來，直接滑到選項放開；點一下＝選單停著等點選
+        // 拖＝搬位置；點一下＝開選單
         var downX = 0f
         var downY = 0f
         var startX = 0
         var startY = 0
         var dragging = false
-        var sliding: BubbleMenuView? = null
-        val hold = Runnable {
-            sliding = openRadial()
-            if (sliding != null) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        }
         view.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.rawX; downY = e.rawY
                     startX = params.x; startY = params.y
                     dragging = false
-                    sliding = null
-                    handler.postDelayed(hold, HOLD_MS)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = e.rawX - downX
                     val dy = e.rawY - downY
-                    val slider = sliding
-                    if (slider != null) {
-                        slider.drag(e.rawX, e.rawY)
-                    } else {
-                        if (!dragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
-                            dragging = true
-                            handler.removeCallbacks(hold)
-                        }
-                        if (dragging) {
-                            params.x = startX + dx.toInt()
-                            params.y = startY + dy.toInt()
-                            runCatching { wm.updateViewLayout(view, params) }
-                        }
+                    if (!dragging && (abs(dx) > touchSlop || abs(dy) > touchSlop)) dragging = true
+                    if (dragging) {
+                        params.x = startX + dx.toInt()
+                        params.y = startY + dy.toInt()
+                        runCatching { wm.updateViewLayout(view, params) }
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    handler.removeCallbacks(hold)
-                    val slider = sliding
-                    sliding = null
-                    when {
-                        slider != null -> slider.release()
-                        dragging -> {
-                            // 放開就吸到最近的左右邊
-                            val width = resources.displayMetrics.widthPixels
-                            params.x = if (params.x + size / 2 < width / 2) 0 else width - size
-                            params.y = params.y.coerceIn(0, (resources.displayMetrics.heightPixels - size).coerceAtLeast(0))
-                            runCatching { wm.updateViewLayout(view, params) }
-                            prefs.edit().putInt(KEY_X, params.x).putInt(KEY_Y, params.y).apply()
-                        }
-                        e.actionMasked == MotionEvent.ACTION_UP -> openRadial()
+                    if (dragging) {
+                        // 放開就吸到最近的左右邊
+                        val width = resources.displayMetrics.widthPixels
+                        params.x = if (params.x + size / 2 < width / 2) 0 else width - size
+                        params.y = params.y.coerceIn(0, (resources.displayMetrics.heightPixels - size).coerceAtLeast(0))
+                        runCatching { wm.updateViewLayout(view, params) }
+                        prefs.edit().putInt(KEY_X, params.x).putInt(KEY_Y, params.y).apply()
+                    } else if (e.actionMasked == MotionEvent.ACTION_UP) {
+                        openRadial()
                     }
                 }
             }
@@ -253,21 +224,21 @@ class MacroService : AccessibilityService() {
     // ---------- 選單 ----------
 
     /** 放射選單：釘在小白點的程序、所有錄製的清單、開始錄製 */
-    private fun openRadial(): BubbleMenuView? {
+    private fun openRadial() {
         val params = bubbleParams
-        if (menu != null || params == null) return null
+        if (menu != null || params == null) return
         // 第一次先講怎麼用，看完才開選單
         if (!prefs.getBoolean(KEY_GUIDE_SEEN, false)) {
             prefs.edit().putBoolean(KEY_GUIDE_SEEN, true).apply()
             panels.showGuide()
-            return null
+            return
         }
-        // 選項固定就這幾顆，不隨錄製的數量變多：上次跑的那筆（有才出現）、清單、錄製
-        val last = prefs.getString(KEY_LAST, null)?.let { routine(it) }?.takeIf { macroOf(it) != null }
-        val items = listOfNotNull(
-            last?.let { BubbleMenuView.Item(it.name.ifBlank { "未命名" }, MacroUi.SLATE, BubbleMenuView.Icon.PLAY) },
-            BubbleMenuView.Item("清單", MacroUi.SAGE, BubbleMenuView.Icon.LIST),
-            BubbleMenuView.Item("錄製", MacroUi.TERRA, BubbleMenuView.Icon.RECORD)
+        // 選項固定四顆，不隨錄製的數量變多
+        val items = listOf(
+            BubbleMenuView.Item("錄製", MacroUi.TERRA, BubbleMenuView.Icon.RECORD),
+            BubbleMenuView.Item("操作", MacroUi.SLATE, BubbleMenuView.Icon.PLAY),
+            BubbleMenuView.Item("程序", MacroUi.SAGE, BubbleMenuView.Icon.LIST),
+            BubbleMenuView.Item("Flow", MacroUi.YELLOW_DEEP, BubbleMenuView.Icon.APP)
         )
         val half = dp(BUBBLE_DP) / 2f
         val view = BubbleMenuView(
@@ -275,17 +246,21 @@ class MacroService : AccessibilityService() {
             onPick = { index ->
                 closeMenu()
                 when (items[index].icon) {
-                    BubbleMenuView.Icon.PLAY -> last?.let { startMacro(it) }
-                    BubbleMenuView.Icon.LIST -> panels.showMacroList()
                     BubbleMenuView.Icon.RECORD -> startRecording()
+                    BubbleMenuView.Icon.PLAY -> panels.showMacroList()
+                    BubbleMenuView.Icon.LIST -> panels.showRoutineList()
+                    BubbleMenuView.Icon.APP -> openApp()
                 }
             },
             onDismiss = { closeMenu() }
         )
         val window = overlayParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-        if (!addView(view, window)) return null
-        menu = view
-        return view
+        if (addView(view, window)) menu = view
+    }
+
+    private fun openApp() {
+        val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return
+        runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
     /** 給說明卡的「知道了」用：關掉說明，直接把選單打開 */
@@ -535,7 +510,6 @@ class MacroService : AccessibilityService() {
     /** 從小白點執行：用這支操作存好的次數、間隔、速度，先倒數再開始 */
     internal fun startMacro(routine: Routine) {
         val action = macroOf(routine) ?: return
-        prefs.edit().putString(KEY_LAST, routine.id).apply()
         scope.launch {
             try {
                 play(action, runSettings(routine.id), countdown = true)
@@ -781,14 +755,12 @@ class MacroService : AccessibilityService() {
         private const val KEY_TIMES = "times_"
         private const val KEY_GAP = "gap_"
         private const val KEY_SPEED = "speed_"
-        private const val KEY_LAST = "last_macro"
         private const val KEY_GUIDE_SEEN = "guide_seen"
         private const val KEY_RECORD_HINTS = "record_hints"
         private const val HINT_MS = 3500L
         private const val BUBBLE_DP = 44
         private const val CARD_DP = 280
         private const val SHOWN_MARKS = 8
-        private const val HOLD_MS = 180L
         private const val FIRST_DELAY_MS = 300L
         private const val PASS_THROUGH_DELAY_MS = 40L
         private const val COUNTDOWN_STEP_MS = 600L
