@@ -159,17 +159,25 @@ class MacroService : AccessibilityService() {
         }
     }
 
+    /** 設定頁改了形狀、大小、透明度或圖示：整顆重畫 */
+    fun restyleBubble() {
+        closeMenu()
+        removeView(bubble)
+        bubble = null
+        refreshBubble()
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private fun showBubble() {
-        val size = dp(BUBBLE_DP)
+        val size = dp(AppSettings.bubbleSize)
         val metrics = resources.displayMetrics
         val params = overlayParams(size, size).apply {
             x = if (bubbleOnRight()) metrics.widthPixels - size else 0
             y = bubbleY().coerceIn(0, (metrics.heightPixels - size).coerceAtLeast(0))
         }
         val view = ImageView(this).apply {
-            setImageDrawable(QuadrantDrawable(dp(1).toFloat()))
-            alpha = 0.9f
+            setImageDrawable(BubbleDrawable(dp(1).toFloat()))
+            alpha = AppSettings.bubbleOpacity / 100f
             contentDescription = "Routina 小白點"
         }
 
@@ -240,7 +248,7 @@ class MacroService : AccessibilityService() {
             BubbleMenuView.Item("程序", MacroUi.SAGE, BubbleMenuView.Icon.LIST),
             BubbleMenuView.Item("Flow", MacroUi.YELLOW_DEEP, BubbleMenuView.Icon.APP)
         )
-        val half = dp(BUBBLE_DP) / 2f
+        val half = dp(AppSettings.bubbleSize) / 2f
         val view = BubbleMenuView(
             this, params.x + half, params.y + half, items,
             onPick = { index ->
@@ -758,7 +766,6 @@ class MacroService : AccessibilityService() {
         private const val KEY_GUIDE_SEEN = "guide_seen"
         private const val KEY_RECORD_HINTS = "record_hints"
         private const val HINT_MS = 3500L
-        private const val BUBBLE_DP = 44
         private const val CARD_DP = 280
         private const val SHOWN_MARKS = 8
         private const val FIRST_DELAY_MS = 300L

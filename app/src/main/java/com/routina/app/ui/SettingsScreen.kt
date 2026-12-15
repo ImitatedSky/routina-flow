@@ -48,6 +48,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.routina.app.data.AppSettings
+import com.routina.app.data.BubbleIcon
+import com.routina.app.data.BubbleShape
 import com.routina.app.data.RoutineBackup
 import com.routina.app.data.BackupSettings
 import com.routina.app.data.RoutineBackupIo
@@ -190,10 +192,31 @@ fun SettingsScreen(
                     }
                 )
                 RowDivider()
+                BubbleChoiceRow(
+                    "形狀",
+                    listOf(BubbleShape.CIRCLE to "圓形", BubbleShape.ROUNDED to "圓角", BubbleShape.SQUARE to "方形"),
+                    AppSettings.bubbleShape
+                ) { AppSettings.setBubbleShape(context, it) }
+                BubbleChoiceRow(
+                    "圖示",
+                    listOf(BubbleIcon.QUADRANT to "四象限", BubbleIcon.RING to "圓環", BubbleIcon.PLAIN to "純白"),
+                    AppSettings.bubbleIcon
+                ) { AppSettings.setBubbleIcon(context, it) }
+                BubbleChoiceRow(
+                    "大小",
+                    AppSettings.BUBBLE_SIZE_CHOICES.zip(listOf("小", "中", "大", "特大")),
+                    AppSettings.bubbleSize
+                ) { AppSettings.setBubbleSize(context, it) }
+                BubbleChoiceRow(
+                    "不透明度",
+                    AppSettings.BUBBLE_OPACITY_CHOICES.map { it to "$it%" },
+                    AppSettings.bubbleOpacity
+                ) { AppSettings.setBubbleOpacity(context, it) }
+                RowDivider()
                 InfoRow(
                     title = "怎麼錄製？",
-                    body = "小白點 →「錄製」，照平常點、滑手機，按 ■ 或音量下鍵結束，取個名字就存好了。" +
-                        "之後從小白點的「操作」設定次數、間隔、速度再執行，也能釘在小白點上一滑就跑。" +
+                    body = "小白點 →「錄製」，照平常點、滑手機，按「完成」或音量下鍵結束，取個名字就存好了。" +
+                        "之後從小白點的「操作」點那一格，設定次數、間隔、速度再開始。" +
                         "只錄單指；螢幕方向要和錄的時候一樣。"
                 )
             }
@@ -334,6 +357,31 @@ private fun SettingRow(
     ) {
         RowText(title, description)
         control()
+    }
+}
+
+/** 小白點外觀的一列：標題下面一排分段按鈕；選了就存，螢幕上那顆馬上跟著變 */
+@Composable
+private fun <T> BubbleChoiceRow(title: String, choices: List<Pair<T, String>>, selected: T, onPick: (T) -> Unit) {
+    Column(
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(title, style = MaterialTheme.typography.bodyLarge)
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            choices.forEachIndexed { index, (value, label) ->
+                SegmentedButton(
+                    selected = selected == value,
+                    onClick = {
+                        onPick(value)
+                        MacroService.instance?.restyleBubble()
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(index, choices.size)
+                ) {
+                    Text(label, maxLines = 1)
+                }
+            }
+        }
     }
 }
 

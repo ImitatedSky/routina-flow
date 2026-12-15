@@ -8,6 +8,12 @@ import androidx.compose.runtime.setValue
 /** 外觀模式：跟隨系統或手動指定 */
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
+/** 小白點的外框形狀 */
+enum class BubbleShape { CIRCLE, ROUNDED, SQUARE }
+
+/** 小白點裡面畫什麼：四象限、純白、圓環 */
+enum class BubbleIcon { QUADRANT, PLAIN, RING }
+
 /**
  * 使用者偏好的唯一來源。
  *
@@ -24,6 +30,16 @@ object AppSettings {
     private const val KEY_RUN_TOAST = "run_toast"
     private const val KEY_LOG_LIMIT = "log_limit"
     private const val KEY_BUBBLE = "bubble"
+    private const val KEY_BUBBLE_SHAPE = "bubble_shape"
+    private const val KEY_BUBBLE_ICON = "bubble_icon"
+    private const val KEY_BUBBLE_SIZE = "bubble_size"
+    private const val KEY_BUBBLE_OPACITY = "bubble_opacity"
+
+    /** 小白點的大小（dp）與不透明度（%）可選值 */
+    val BUBBLE_SIZE_CHOICES = listOf(36, 44, 56, 68)
+    val BUBBLE_OPACITY_CHOICES = listOf(30, 50, 70, 90)
+    const val DEFAULT_BUBBLE_SIZE = 44
+    const val DEFAULT_BUBBLE_OPACITY = 90
 
     /** 紀錄保留上限的可選值；上限有意不做成無限，紀錄只用來回頭查一兩件事 */
     val LOG_LIMIT_CHOICES = listOf(20, 50, 100, 200)
@@ -39,6 +55,14 @@ object AppSettings {
     /** 無障礙服務開著時要不要顯示懸浮小白點 */
     var bubbleEnabled by mutableStateOf(true)
         private set
+    var bubbleShape by mutableStateOf(BubbleShape.CIRCLE)
+        private set
+    var bubbleIcon by mutableStateOf(BubbleIcon.QUADRANT)
+        private set
+    var bubbleSize by mutableStateOf(DEFAULT_BUBBLE_SIZE)
+        private set
+    var bubbleOpacity by mutableStateOf(DEFAULT_BUBBLE_OPACITY)
+        private set
 
     private var loaded = false
 
@@ -51,6 +75,12 @@ object AppSettings {
         runToast = p.getBoolean(KEY_RUN_TOAST, true)
         logLimit = p.getInt(KEY_LOG_LIMIT, DEFAULT_LOG_LIMIT)
         bubbleEnabled = p.getBoolean(KEY_BUBBLE, true)
+        bubbleShape = runCatching { BubbleShape.valueOf(p.getString(KEY_BUBBLE_SHAPE, null) ?: "") }
+            .getOrDefault(BubbleShape.CIRCLE)
+        bubbleIcon = runCatching { BubbleIcon.valueOf(p.getString(KEY_BUBBLE_ICON, null) ?: "") }
+            .getOrDefault(BubbleIcon.QUADRANT)
+        bubbleSize = p.getInt(KEY_BUBBLE_SIZE, DEFAULT_BUBBLE_SIZE)
+        bubbleOpacity = p.getInt(KEY_BUBBLE_OPACITY, DEFAULT_BUBBLE_OPACITY)
         loaded = true
     }
 
@@ -72,6 +102,26 @@ object AppSettings {
     fun setBubbleEnabled(context: Context, on: Boolean) {
         bubbleEnabled = on
         edit(context) { putBoolean(KEY_BUBBLE, on) }
+    }
+
+    fun setBubbleShape(context: Context, shape: BubbleShape) {
+        bubbleShape = shape
+        edit(context) { putString(KEY_BUBBLE_SHAPE, shape.name) }
+    }
+
+    fun setBubbleIcon(context: Context, icon: BubbleIcon) {
+        bubbleIcon = icon
+        edit(context) { putString(KEY_BUBBLE_ICON, icon.name) }
+    }
+
+    fun setBubbleSize(context: Context, dp: Int) {
+        bubbleSize = dp
+        edit(context) { putInt(KEY_BUBBLE_SIZE, dp) }
+    }
+
+    fun setBubbleOpacity(context: Context, percent: Int) {
+        bubbleOpacity = percent
+        edit(context) { putInt(KEY_BUBBLE_OPACITY, percent) }
     }
 
     private fun prefs(context: Context) =

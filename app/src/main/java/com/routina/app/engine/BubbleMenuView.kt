@@ -18,40 +18,77 @@ import android.text.TextUtils
 import android.view.MotionEvent
 import android.view.View
 import android.view.animation.OvershootInterpolator
+import com.routina.app.data.AppSettings
+import com.routina.app.data.BubbleIcon
+import com.routina.app.data.BubbleShape
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * 小白點的圖案：一個圓被十字軸切成四個象限，各上一層淡淡的 Routina 顏色。
+ * 小白點的圖案，照設定頁選的形狀與圖示畫：
+ * 四象限＝十字軸切成四塊、各上一層淡淡的 Routina 顏色；純白＝什麼都不畫；圓環＝中間一圈。
  */
-class QuadrantDrawable(private val lineWidth: Float) : Drawable() {
+class BubbleDrawable(private val lineWidth: Float) : Drawable() {
+    private val shape = AppSettings.bubbleShape
+    private val icon = AppSettings.bubbleIcon
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val oval = RectF()
+    private val box = RectF()
+    private val outline = Path()
     private val colors = intArrayOf(MacroUi.SAGE, MacroUi.YELLOW, MacroUi.TERRA, MacroUi.SLATE)
 
     override fun draw(canvas: Canvas) {
-        oval.set(bounds)
-        oval.inset(lineWidth / 2, lineWidth / 2)
+        box.set(bounds)
+        box.inset(lineWidth / 2, lineWidth / 2)
+        val corner = when (shape) {
+            BubbleShape.CIRCLE -> box.width() / 2
+            BubbleShape.ROUNDED -> box.width() * 0.28f
+            BubbleShape.SQUARE -> box.width() * 0.08f
+        }
+        outline.rewind()
+        outline.addRoundRect(box, corner, corner, Path.Direction.CW)
+
         paint.style = Paint.Style.FILL
         paint.color = Color.WHITE
-        canvas.drawOval(oval, paint)
-        // 從右上象限開始順時針：-90° 起每 90° 一塊
-        colors.forEachIndexed { i, color ->
-            paint.color = color
-            paint.alpha = 110
-            canvas.drawArc(oval, -90f + 90f * i, 90f, true, paint)
+        canvas.drawPath(outline, paint)
+        when (icon) {
+            BubbleIcon.QUADRANT -> {
+                canvas.save()
+                canvas.clipPath(outline)
+                // 四塊各佔一個象限，從右上開始順時針
+                val cx = box.centerX()
+                val cy = box.centerY()
+                val quads = arrayOf(
+                    floatArrayOf(cx, box.top, box.right, cy), floatArrayOf(cx, cy, box.right, box.bottom),
+                    floatArrayOf(box.left, cy, cx, box.bottom), floatArrayOf(box.left, box.top, cx, cy)
+                )
+                quads.forEachIndexed { i, q ->
+                    paint.color = colors[i]
+                    paint.alpha = 110
+                    canvas.drawRect(q[0], q[1], q[2], q[3], paint)
+                }
+                paint.alpha = 255
+                paint.color = Color.WHITE
+                paint.strokeWidth = lineWidth * 1.5f
+                canvas.drawLine(box.left, cy, box.right, cy, paint)
+                canvas.drawLine(cx, box.top, cx, box.bottom, paint)
+                canvas.restore()
+            }
+            BubbleIcon.RING -> {
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = box.width() * 0.09f
+                paint.color = MacroUi.SLATE
+                paint.alpha = 150
+                canvas.drawCircle(box.centerX(), box.centerY(), box.width() * 0.24f, paint)
+                paint.alpha = 255
+            }
+            BubbleIcon.PLAIN -> Unit
         }
-        paint.alpha = 255
-        paint.color = Color.WHITE
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = lineWidth * 1.5f
-        canvas.drawLine(oval.left, oval.centerY(), oval.right, oval.centerY(), paint)
-        canvas.drawLine(oval.centerX(), oval.top, oval.centerX(), oval.bottom, paint)
         paint.color = Color.argb(70, 0, 0, 0)
         paint.strokeWidth = lineWidth
-        canvas.drawOval(oval, paint)
+        canvas.drawPath(outline, paint)
     }
 
     override fun setAlpha(alpha: Int) = Unit
@@ -82,7 +119,7 @@ class BubbleMenuView(
 
     // 不叫 density：TextPaint 自己有同名欄位，在 apply 裡會被它蓋掉
     private val scale = resources.displayMetrics.density
-    private val bubbleR = 22 * scale
+    private val bubbleR = AppSettings.bubbleSize * scale / 2
     private val itemR = 32 * scale
     private val ringR = 122 * scale
     private val edge = itemR + 8 * scale
@@ -101,7 +138,7 @@ class BubbleMenuView(
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     private val iconPath = Path()
     private val iconRect = RectF()
-    private val bubble = QuadrantDrawable(scale)
+    private val bubble = BubbleDrawable(scale)
     private val labels = items.map { item ->
         val width = (itemR * 2 - 10 * scale).toInt()
         StaticLayout.Builder.obtain(item.label, 0, item.label.length, text, width)
