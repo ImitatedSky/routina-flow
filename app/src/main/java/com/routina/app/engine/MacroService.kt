@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.graphics.toArgb
 import com.routina.app.data.AppSettings
+import com.routina.app.data.OpenTarget
 import com.routina.app.data.RoutineImages
 import com.routina.app.ui.theme.routineAccent
 import com.routina.app.data.RoutineRepository
@@ -246,15 +247,23 @@ class MacroService : AccessibilityService() {
         val items = listOf(
             BubbleMenuView.Item("錄製", MacroUi.TERRA, BubbleMenuView.Icon.RECORD),
             BubbleMenuView.Item("操作", MacroUi.SLATE, BubbleMenuView.Icon.PLAY),
-            BubbleMenuView.Item("程序", MacroUi.SAGE, BubbleMenuView.Icon.LIST),
-            BubbleMenuView.Item("Flow", MacroUi.YELLOW_DEEP, BubbleMenuView.Icon.APP)
+            BubbleMenuView.Item("Flow", MacroUi.YELLOW_DEEP, BubbleMenuView.Icon.APP),
+            BubbleMenuView.Item("", MacroUi.MUTED, BubbleMenuView.Icon.MORE)
         )
-        showFan(items) { index ->
+        // 長按「操作」「Flow」是到 App 裡管理它們的那一頁
+        val onLongPick: (Int) -> Unit = { index ->
+            when (items[index].icon) {
+                BubbleMenuView.Icon.PLAY -> openApp(OpenTarget.Page.MACROS)
+                BubbleMenuView.Icon.APP -> openApp(OpenTarget.Page.PROGRAMS)
+                else -> Unit
+            }
+        }
+        showFan(items, onLongPick = onLongPick) { index ->
             when (items[index].icon) {
                 BubbleMenuView.Icon.RECORD -> startRecording()
                 BubbleMenuView.Icon.PLAY -> openMacroWheel()
-                BubbleMenuView.Icon.LIST -> openRoutineWheel()
-                BubbleMenuView.Icon.APP -> openApp()
+                BubbleMenuView.Icon.APP, BubbleMenuView.Icon.LIST -> openRoutineWheel()
+                BubbleMenuView.Icon.MORE -> openApp(OpenTarget.Page.DOT_SETTINGS)
             }
         }
     }
@@ -285,7 +294,12 @@ class MacroService : AccessibilityService() {
         routine.name.ifBlank { "未命名" }, routineAccent(routine).toArgb(), icon, RoutineImages.get(routine.id)
     )
 
-    private fun showFan(items: List<BubbleMenuView.Item>, bars: Boolean = false, onPick: (Int) -> Unit) {
+    private fun showFan(
+        items: List<BubbleMenuView.Item>,
+        bars: Boolean = false,
+        onLongPick: ((Int) -> Unit)? = null,
+        onPick: (Int) -> Unit
+    ) {
         // 用 Dot 實際畫在螢幕上的位置，不靠存下來的座標
         val at = IntArray(2)
         (bubble ?: return).getLocationOnScreen(at)
@@ -296,13 +310,20 @@ class MacroService : AccessibilityService() {
                 closeMenu()
                 onPick(index)
             },
+            onLongPick = onLongPick?.let { pick ->
+                { index ->
+                    closeMenu()
+                    pick(index)
+                }
+            },
             onDismiss = { closeMenu() }
         )
         val window = overlayParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
         if (addView(view, window)) menu = view
     }
 
-    private fun openApp() {
+    private fun openApp(page: OpenTarget.Page) {
+        OpenTarget.page = page
         val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return
         runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }

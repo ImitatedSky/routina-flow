@@ -131,10 +131,11 @@ class BubbleMenuView(
     private val items: List<Item>,
     private val bars: Boolean = false,
     private val onPick: (Int) -> Unit,
+    private val onLongPick: ((Int) -> Unit)? = null,
     private val onDismiss: () -> Unit
 ) : View(context) {
 
-    enum class Icon { RECORD, PLAY, LIST, APP }
+    enum class Icon { RECORD, PLAY, LIST, APP, MORE }
 
     /** 一顆選項：上面是圖示（這顆是做什麼的），下面是名字 */
     /** [image] 有給就拿它當底圖，蓋過 [color] */
@@ -193,6 +194,10 @@ class BubbleMenuView(
 
     private var progress = 0f
     private var pressed = -1
+    // 按著不動一段時間算長按；手指一移開那顆或開始拖就取消
+    private val longPress = Runnable {
+        if (pressed >= 0 && !dragging) onLongPick?.invoke(pressed)
+    }
     private var scroll = 0f
     private var downY = 0f
     private var downScroll = 0f
@@ -247,6 +252,9 @@ class BubbleMenuView(
                 downScroll = scroll
                 dragging = false
                 pressed = hit(event)
+                if (pressed >= 0 && onLongPick != null) {
+                    postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
+                }
                 invalidate()
             }
             MotionEvent.ACTION_MOVE -> {
@@ -262,16 +270,25 @@ class BubbleMenuView(
                         else -> (moved * 0.3f).coerceIn(-0.5f, 0.5f)
                     }
                 } else {
-                    pressed = hit(event)
+                    val now = hit(event)
+                    if (now != pressed) removeCallbacks(longPress)
+                    pressed = now
                 }
+                if (dragging) removeCallbacks(longPress)
                 invalidate()
             }
-            MotionEvent.ACTION_UP -> when {
-                dragging -> snapToItem()
-                pressed >= 0 -> onPick(pressed)
-                else -> onDismiss()
+            MotionEvent.ACTION_UP -> {
+                removeCallbacks(longPress)
+                when {
+                    dragging -> snapToItem()
+                    pressed >= 0 -> onPick(pressed)
+                    else -> onDismiss()
+                }
             }
-            MotionEvent.ACTION_CANCEL -> onDismiss()
+            MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPress)
+                onDismiss()
+            }
         }
         return true
     }
@@ -332,7 +349,8 @@ class BubbleMenuView(
             }
             if (i == pressed) canvas.drawCircle(x, y, r, ring)
             if (progress > 0.6f && spot.size > 0.8f) {
-                drawIcon(canvas, items[i].icon, x, y - 9 * scale)
+                // 沒有名字的那顆，圖示放正中間
+                drawIcon(canvas, items[i].icon, x, if (items[i].label.isEmpty()) y else y - 9 * scale)
                 val label = labels[i]
                 canvas.save()
                 canvas.translate(x - label.width / 2f, y + 4 * scale)
@@ -451,6 +469,7 @@ class BubbleMenuView(
                     canvas.drawLine(cx - s, y, cx + s, y, iconPaint)
                 }
             }
+            Icon.MORE -> for (dot in -1..1) canvas.drawCircle(cx + dot * s, cy, s * 0.28f, iconPaint)
             Icon.APP -> {
                 iconPaint.style = Paint.Style.STROKE
                 iconPaint.strokeWidth = 2 * scale

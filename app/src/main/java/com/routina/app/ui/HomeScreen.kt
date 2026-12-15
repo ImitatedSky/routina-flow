@@ -83,6 +83,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.routina.app.engine.MacroService
+import com.routina.app.data.OpenTarget
 import androidx.compose.material3.FilterChip
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material3.TopAppBar
@@ -166,6 +167,14 @@ fun HomeScreen(
     // 首頁分兩頁：自己排的程序、Dot 錄的操作
     var showMacros by rememberSaveable { mutableStateOf(false) }
     var editMode by remember { mutableStateOf(false) }
+    // Dot 長按「操作」「Flow」進來時，直接切到那一頁
+    LaunchedEffect(OpenTarget.page) {
+        val page = OpenTarget.page
+        if (page == OpenTarget.Page.MACROS || page == OpenTarget.Page.PROGRAMS) {
+            showMacros = page == OpenTarget.Page.MACROS
+            OpenTarget.page = null
+        }
+    }
     val notify: (String) -> Unit = { message ->
         scope.launch { snackbarHostState.showSnackbar(message) }
     }

@@ -17,6 +17,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import android.net.Uri
 import com.routina.app.ui.EditScreen
+import androidx.compose.runtime.LaunchedEffect
+import com.routina.app.data.OpenTarget
 import com.routina.app.ui.GlobalVarsScreen
 import com.routina.app.ui.HomeScreen
 import com.routina.app.ui.LogScreen
@@ -72,6 +74,16 @@ private object Routes {
 private fun RoutinaNavHost() {
     val navController = rememberNavController()
     val viewModel: RoutineViewModel = viewModel()
+
+    // Dot 指定要開哪一頁：設定頁直接過去，首頁的兩個分頁交給 HomeScreen 自己切
+    val target = OpenTarget.page
+    LaunchedEffect(target) {
+        when (target) {
+            null -> Unit
+            OpenTarget.Page.DOT_SETTINGS -> navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
+            else -> navController.popBackStack(Routes.HOME, inclusive = false)
+        }
+    }
 
     NavHost(navController = navController, startDestination = Routes.HOME) {
 

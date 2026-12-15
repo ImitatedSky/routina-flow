@@ -12,6 +12,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import com.routina.app.data.OpenTarget
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -107,6 +111,15 @@ fun SettingsScreen(
         )
     }
     val routines by viewModel.routines.collectAsState()
+    // 從 Dot 的「…」進來時，直接捲到 Dot 那一段
+    val scrollState = rememberScrollState()
+    var dotSectionY by remember { mutableStateOf(0) }
+    LaunchedEffect(OpenTarget.page, dotSectionY) {
+        if (OpenTarget.page == OpenTarget.Page.DOT_SETTINGS && dotSectionY > 0) {
+            scrollState.scrollTo(dotSectionY)
+            OpenTarget.page = null
+        }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val notify: (String) -> Unit = { message ->
@@ -162,7 +175,7 @@ fun SettingsScreen(
         Column(
             modifier = Modifier
                 .padding(padding)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -200,6 +213,7 @@ fun SettingsScreen(
                 )
             }
 
+            Spacer(Modifier.onGloballyPositioned { dotSectionY = it.positionInParent().y.toInt() })
             SettingsSection("Dot 與錄製操作") {
                 if (MacroService.instance == null) {
                     ActionRow(
