@@ -369,7 +369,7 @@
             android:exported="false" />
 
         <!--
-          懸浮小白點＋錄製／重播觸控操作。要使用者在系統的無障礙設定裡手動開啟；
+          懸浮 Dot＋錄製／重播觸控操作。要使用者在系統的無障礙設定裡手動開啟；
           permission 為系統要求的 BIND_ACCESSIBILITY_SERVICE（只有系統能綁定）。
         -->
         <service

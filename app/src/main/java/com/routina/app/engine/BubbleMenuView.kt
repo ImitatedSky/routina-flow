@@ -27,7 +27,7 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * 小白點的圖案，照設定頁選的形狀與圖示畫：
+ * Dot 的圖案，照設定頁選的形狀與圖示畫：
  * 四象限＝十字軸切成四塊、各上一層淡淡的 Routina 顏色；純白＝什麼都不畫；圓環＝中間一圈。
  */
 class BubbleDrawable(private val lineWidth: Float) : Drawable() {
@@ -98,9 +98,9 @@ class BubbleDrawable(private val lineWidth: Float) : Drawable() {
 }
 
 /**
- * 小白點的放射選單：點小白點後，選項繞著它彈出來，再點一顆就選它，點別處關掉。
+ * Dot 的放射選單：點 Dot 後，選項繞著它彈出來，再點一顆就選它，點別處關掉。
  *
- * [anchorX]／[anchorY] 是小白點中心的螢幕座標。
+ * [anchorX]／[anchorY] 是 Dot 中心的螢幕座標。
  */
 @SuppressLint("ViewConstructor")
 class BubbleMenuView(
@@ -165,7 +165,7 @@ class BubbleMenuView(
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        // 扇形朝螢幕內側開；小白點太靠上下時把扇形的圓心往中間挪，選項才不會跑出螢幕
+        // 扇形朝螢幕內側開；Dot 太靠上下時把扇形的圓心往中間挪，選項才不會跑出螢幕
         val onRight = anchorX > w / 2f
         val centerY = if (h > 2 * (ringR + edge)) anchorY.coerceIn(ringR + edge, h - ringR - edge) else h / 2f
         val step = min(38f, 160f / (items.size - 1).coerceAtLeast(1))

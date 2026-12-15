@@ -993,7 +993,7 @@ sealed class Action {
     ) : Action()
 
     /**
-     * 重播一段錄下來的觸控操作（由小白點的「錄製操作」產生，不在調色盤上）。
+     * 重播一段錄下來的觸控操作（由 Dot 的「錄製操作」產生，不在調色盤上）。
      * 靠無障礙服務的 dispatchGesture 送出，見 [com.routina.app.engine.MacroService]。
      */
     @Serializable
@@ -1213,7 +1213,7 @@ data class Routine(
      * 空清單＝沒有限制（舊資料相容）；手動執行一律不受限制，才能隨時測試。
      */
     val constraints: List<Condition> = emptyList(),
-    /** 列在懸浮小白點的選單裡（舊資料相容：預設不列） */
+    /** 列在懸浮 Dot 的選單裡（舊資料相容：預設不列） */
     val inBubble: Boolean = false,
     val createdAt: Long = System.currentTimeMillis()
 ) {

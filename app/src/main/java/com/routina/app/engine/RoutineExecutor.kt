@@ -869,7 +869,7 @@ object RoutineExecutor {
     private suspend fun doReplayGestures(action: Action.ReplayGestures): String? {
         if (action.strokes.isEmpty()) error("沒有錄到任何操作")
         val service = MacroService.instance
-            ?: error("請先在系統設定的「無障礙」開啟 Routina Flow 的小白點與錄製操作")
+            ?: error("請先在系統設定的「無障礙」開啟 Routina Flow 的 Dot 與錄製操作")
         service.play(action)
         return null
     }

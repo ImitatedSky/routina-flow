@@ -62,11 +62,11 @@ import kotlin.math.abs
 data class MacroRun(val times: Int = 1, val gapSec: Int = 0, val speed: Int = 100)
 
 /**
- * 懸浮小白點＋錄製／重播觸控操作。
+ * 懸浮 Dot＋錄製／重播觸控操作。
  *
  * 兩件事都放在無障礙服務裡：重播要 dispatchGesture（只有無障礙服務能送），
  * 而 TYPE_ACCESSIBILITY_OVERLAY 視窗不必另外要「顯示在上層」權限、也不必掛前景服務，
- * 服務開著小白點就在。
+ * 服務開著 Dot 就在。
  *
  * 錄製的作法：蓋一層全螢幕透明視窗把手指軌跡記下來，每放開一指就讓視窗暫時不吃觸控、
  * 把同一筆手勢送回去，底下的 App 才會真的反應——錄的同時照常操作手機。
@@ -130,7 +130,7 @@ class MacroService : AccessibilityService() {
         val size = screenSize()
         if (size == lastSize) return
         lastSize = size
-        // 螢幕轉向後座標全變了：進行中的事都收掉，小白點重新吸邊
+        // 螢幕轉向後座標全變了：進行中的事都收掉，Dot 重新吸邊
         closeMenu()
         finishRecording()
         stopPlay()
@@ -147,9 +147,9 @@ class MacroService : AccessibilityService() {
         super.onDestroy()
     }
 
-    // ---------- 小白點 ----------
+    // ---------- Dot ----------
 
-    /** 依設定顯示或收起小白點；錄製或重播中一律收起，位置讓給控制條 */
+    /** 依設定顯示或收起 Dot；錄製或重播中一律收起，位置讓給控制條 */
     fun refreshBubble() {
         val want = AppSettings.bubbleEnabled && recorder == null && playJob == null
         if (want && bubble == null) showBubble()
@@ -178,7 +178,7 @@ class MacroService : AccessibilityService() {
         val view = ImageView(this).apply {
             setImageDrawable(BubbleDrawable(dp(1).toFloat()))
             alpha = AppSettings.bubbleOpacity / 100f
-            contentDescription = "Routina 小白點"
+            contentDescription = "Routina Dot"
         }
 
         // 拖＝搬位置；點一下＝開選單
@@ -230,7 +230,7 @@ class MacroService : AccessibilityService() {
 
     // ---------- 選單 ----------
 
-    /** 放射選單：釘在小白點的程序、所有錄製的清單、開始錄製 */
+    /** 放射選單：釘在 Dot 的程序、所有錄製的清單、開始錄製 */
     private fun openRadial() {
         if (menu != null || bubble == null) return
         // 第一次先講怎麼用，看完才開選單
@@ -246,7 +246,7 @@ class MacroService : AccessibilityService() {
             BubbleMenuView.Item("程序", MacroUi.SAGE, BubbleMenuView.Icon.LIST),
             BubbleMenuView.Item("Flow", MacroUi.YELLOW_DEEP, BubbleMenuView.Icon.APP)
         )
-        // 用小白點實際畫在螢幕上的位置，不靠存下來的座標
+        // 用 Dot 實際畫在螢幕上的位置，不靠存下來的座標
         val at = IntArray(2)
         bubble?.getLocationOnScreen(at)
         val half = dp(AppSettings.bubbleSize) / 2f
@@ -413,8 +413,15 @@ class MacroService : AccessibilityService() {
 
         val root = RecorderView()
         val status = TextView(this).apply { text = "●  錄製中" }
+        val recordPill = controlPill(status, pillButton("完成", MacroUi.TERRA) { finishRecording() })
+        var pillX = 0f
+        var pillY = 0f
+        dragBy(status, onStart = { pillX = recordPill.x; pillY = recordPill.y }) { dx, dy ->
+            recordPill.x = (pillX + dx).coerceIn(0f, (root.width - recordPill.width).toFloat())
+            recordPill.y = (pillY + dy).coerceIn(0f, (root.height - recordPill.height).toFloat())
+        }
         root.addView(
-            controlPill(status, pillButton("完成", MacroUi.TERRA) { finishRecording() }),
+            recordPill,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -516,7 +523,7 @@ class MacroService : AccessibilityService() {
 
     private class MacroStopped : IllegalStateException("已手動停止")
 
-    /** 從小白點執行：用這支操作存好的次數、間隔、速度，先倒數再開始 */
+    /** 從 Dot 執行：用這支操作存好的次數、間隔、速度，先倒數再開始 */
     internal fun startMacro(routine: Routine) {
         val action = macroOf(routine) ?: return
         scope.launch {
@@ -534,7 +541,7 @@ class MacroService : AccessibilityService() {
 
     /**
      * 重播一段操作，跑完才返回。使用者按停止、螢幕方向不對、或單次重播被系統取消時丟例外，
-     * 由執行器記成失敗。重播期間小白點的位置會換成「暫停｜停止」控制條，音量下鍵也能停。
+     * 由執行器記成失敗。重播期間 Dot 的位置會換成「暫停｜停止」控制條，音量下鍵也能停。
      */
     suspend fun play(action: Action.ReplayGestures, run: MacroRun = MacroRun(), countdown: Boolean = false) {
         withContext(Dispatchers.Main) {
@@ -639,7 +646,7 @@ class MacroService : AccessibilityService() {
 
     // ---------- 控制條與倒數 ----------
 
-    /** 放在小白點位置的控制條：左邊是狀態，右邊是寫了字的按鈕 */
+    /** 放在 Dot 位置的控制條：左邊是狀態（按住可以拖走），右邊是寫了字的按鈕 */
     private fun controlPill(status: TextView, vararg buttons: View) = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
         background = roundedBg(MacroUi.SLATE, dp(22).toFloat())
@@ -664,6 +671,23 @@ class MacroService : AccessibilityService() {
         setOnClickListener { onClick() }
     }
 
+    /** 按住 [handle] 拖：[onStart] 在按下時呼叫，[onMove] 拿到從按下算起的位移 */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun dragBy(handle: View, onStart: () -> Unit, onMove: (Float, Float) -> Unit) {
+        var downX = 0f
+        var downY = 0f
+        handle.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX; downY = e.rawY
+                    onStart()
+                }
+                MotionEvent.ACTION_MOVE -> onMove(e.rawX - downX, e.rawY - downY)
+            }
+            true
+        }
+    }
+
     private fun showPlayPill() {
         val status = TextView(this)
         val pause = pillButton("暫停", MacroUi.SLATE_LIGHT) {
@@ -674,6 +698,20 @@ class MacroService : AccessibilityService() {
         val params = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.TOP or (if (bubbleOnRight()) Gravity.END else Gravity.START)
             y = bubbleY()
+        }
+        var startX = 0
+        var startY = 0
+        dragBy(status, onStart = {
+            // 靠右時 x 是從右邊算的，先換成從左上角算再拖
+            val at = IntArray(2)
+            view.getLocationOnScreen(at)
+            params.gravity = Gravity.TOP or Gravity.START
+            startX = at[0]; startY = at[1]
+        }) { dx, dy ->
+            val (width, height) = screenSize()
+            params.x = (startX + dx.toInt()).coerceIn(0, (width - view.width).coerceAtLeast(0))
+            params.y = (startY + dy.toInt()).coerceIn(0, (height - view.height).coerceAtLeast(0))
+            runCatching { wm.updateViewLayout(view, params) }
         }
         if (addView(view, params)) {
             pill = view

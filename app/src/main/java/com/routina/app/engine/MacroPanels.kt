@@ -18,7 +18,7 @@ import com.routina.app.model.MacroStroke
 import com.routina.app.model.Routine
 import kotlin.math.abs
 
-/** 小白點用的顏色，取自 Routina 圖示 */
+/** Dot 用的顏色，取自 Routina 圖示 */
 internal object MacroUi {
     val SLATE = Color.rgb(0x57, 0x60, 0x65)
     val SLATE_LIGHT = Color.rgb(0x7D, 0x87, 0x8C)
@@ -38,7 +38,7 @@ internal fun roundedBg(color: Int, radius: Float) = GradientDrawable().apply {
 }
 
 /**
- * 小白點的清單與設定面板：所有錄製的清單、執行設定、步驟編輯、改名。
+ * Dot 的清單與設定面板：所有錄製的清單、執行設定、步驟編輯、改名。
  * 每個面板都用程序 id 重新讀一次資料，程序在 App 裡被改過也不會拿到舊的。
  */
 internal class MacroPanels(private val host: MacroService) {
@@ -74,10 +74,10 @@ internal class MacroPanels(private val host: MacroService) {
 
     // ---------- 說明 ----------
 
-    /** 小白點的手勢看不出來，第一次打開時先講一遍；之後從清單最下面還找得到 */
+    /** Dot 的手勢看不出來，第一次打開時先講一遍；之後從清單最下面還找得到 */
     fun showGuide() {
         val list = column()
-        list.addView(caption("小白點怎麼用"))
+        list.addView(caption("Dot 怎麼用"))
         list.addView(guideRow("點一下", "打開選單，再點要的選項"))
         list.addView(guideRow("拖曳", "換位置"))
         list.addView(caption("選單裡"))

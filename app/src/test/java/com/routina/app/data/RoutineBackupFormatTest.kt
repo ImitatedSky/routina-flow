@@ -114,7 +114,7 @@ class RoutineBackupFormatTest {
     }
 
     @Test
-    fun `錄製的操作與小白點旗標來回一趟不會走樣`() {
+    fun `錄製的操作與 Dot 旗標來回一趟不會走樣`() {
         val stroke = com.routina.app.model.MacroStroke(delayMs = 120, durationMs = 60, points = listOf(10f, 20f, 30f, 40f))
         val original = RoutineBackup(
             routines = listOf(

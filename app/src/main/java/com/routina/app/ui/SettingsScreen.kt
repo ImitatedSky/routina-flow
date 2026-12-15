@@ -166,12 +166,12 @@ fun SettingsScreen(
                 )
             }
 
-            SettingsSection("小白點與錄製操作") {
+            SettingsSection("Dot 與錄製操作") {
                 if (MacroService.instance == null) {
                     ActionRow(
                         icon = Icons.Filled.TouchApp,
                         title = "開啟無障礙服務",
-                        description = "小白點與重播操作都靠它。在清單裡找「Routina Flow 小白點與錄製操作」打開；" +
+                        description = "Dot 與重播操作都靠它。在清單裡找「Routina Flow Dot 與錄製操作」打開；" +
                             "灰色點不了時，先到 App 資訊 → ⋮ →「允許受限制的設定」。",
                         onClick = {
                             context.startActivity(
@@ -183,7 +183,7 @@ fun SettingsScreen(
                     RowDivider()
                 }
                 SwitchRow(
-                    title = "顯示小白點",
+                    title = "顯示 Dot",
                     description = "點一下開選單，拖曳可以換位置。",
                     checked = AppSettings.bubbleEnabled,
                     onCheckedChange = {
@@ -215,8 +215,8 @@ fun SettingsScreen(
                 RowDivider()
                 InfoRow(
                     title = "怎麼錄製？",
-                    body = "小白點 →「錄製」，照平常點、滑手機，按「完成」或音量下鍵結束，取個名字就存好了。" +
-                        "之後從小白點的「操作」點那一格，設定次數、間隔、速度再開始。" +
+                    body = "Dot →「錄製」，照平常點、滑手機，按「完成」或音量下鍵結束，取個名字就存好了。" +
+                        "之後從 Dot 的「操作」點那一格，設定次數、間隔、速度再開始。" +
                         "只錄單指；螢幕方向要和錄的時候一樣。"
                 )
             }
@@ -360,7 +360,7 @@ private fun SettingRow(
     }
 }
 
-/** 小白點外觀的一列：標題下面一排分段按鈕；選了就存，螢幕上那顆馬上跟著變 */
+/** Dot 外觀的一列：標題下面一排分段按鈕；選了就存，螢幕上那顆馬上跟著變 */
 @Composable
 private fun <T> BubbleChoiceRow(title: String, choices: List<Pair<T, String>>, selected: T, onPick: (T) -> Unit) {
     Column(
