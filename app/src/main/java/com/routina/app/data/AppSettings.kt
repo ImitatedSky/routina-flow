@@ -34,6 +34,7 @@ object AppSettings {
     private const val KEY_BUBBLE_ICON = "bubble_icon"
     private const val KEY_BUBBLE_SIZE = "bubble_size"
     private const val KEY_BUBBLE_OPACITY = "bubble_opacity"
+    private const val KEY_MACRO_STOP_ON_TOUCH = "macro_stop_on_touch"
 
     /** Dot 的大小（dp）與不透明度（%）可選值 */
     val BUBBLE_SIZE_CHOICES = listOf(36, 44, 56, 68)
@@ -64,6 +65,10 @@ object AppSettings {
     var bubbleOpacity by mutableStateOf(DEFAULT_BUBBLE_OPACITY)
         private set
 
+    /** 操作在跑的時候手碰到螢幕：true＝整支停下來，false＝被打斷的那一步重送、繼續跑 */
+    var macroStopOnTouch by mutableStateOf(false)
+        private set
+
     private var loaded = false
 
     /** App 啟動時載入一次；重複呼叫安全 */
@@ -81,6 +86,7 @@ object AppSettings {
             .getOrDefault(BubbleIcon.QUADRANT)
         bubbleSize = p.getInt(KEY_BUBBLE_SIZE, DEFAULT_BUBBLE_SIZE)
         bubbleOpacity = p.getInt(KEY_BUBBLE_OPACITY, DEFAULT_BUBBLE_OPACITY)
+        macroStopOnTouch = p.getBoolean(KEY_MACRO_STOP_ON_TOUCH, false)
         loaded = true
     }
 
@@ -122,6 +128,11 @@ object AppSettings {
     fun setBubbleOpacity(context: Context, percent: Int) {
         bubbleOpacity = percent
         edit(context) { putInt(KEY_BUBBLE_OPACITY, percent) }
+    }
+
+    fun setMacroStopOnTouch(context: Context, stop: Boolean) {
+        macroStopOnTouch = stop
+        edit(context) { putBoolean(KEY_MACRO_STOP_ON_TOUCH, stop) }
     }
 
     private fun prefs(context: Context) =

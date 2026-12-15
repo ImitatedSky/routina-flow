@@ -540,7 +540,7 @@ class MacroService : AccessibilityService() {
     }
 
     /**
-     * 重播一段操作，跑完才返回。使用者按停止、螢幕方向不對、或單次重播被系統取消時丟例外，
+     * 重播一段操作，跑完才返回。使用者按停止、螢幕方向不對、或被打斷到停下來時丟例外，
      * 由執行器記成失敗。重播期間 Dot 的位置會換成「暫停｜停止」控制條，音量下鍵也能停。
      */
     suspend fun play(action: Action.ReplayGestures, run: MacroRun = MacroRun(), countdown: Boolean = false) {
@@ -596,7 +596,6 @@ class MacroService : AccessibilityService() {
         }
         val loop = run.times != 1
         var done = 0
-        var failures = 0
         while (run.times == 0 || done < run.times) {
             progress = when {
                 !loop -> ""
@@ -604,32 +603,31 @@ class MacroService : AccessibilityService() {
                 else -> "${done + 1}/${run.times}"
             }
             updatePill()
-            if (playOnce(strokes)) {
-                done++
-                failures = 0
-                if (run.times == 0 || done < run.times) delay(run.gapSec * 1000L)
-            } else {
-                // 手一碰螢幕，系統就會取消手勢。循環時這一輪不算、重來；一直被打斷就停
-                check(loop) { "手勢被系統取消了，重播時不要碰螢幕" }
-                check(++failures < MAX_FAILURES) { "重播一直被打斷，已停止" }
-                delay(FIRST_DELAY_MS)
-            }
+            playOnce(strokes)
+            done++
+            if (run.times == 0 || done < run.times) delay(run.gapSec * 1000L)
         }
     }
 
-    /** 跑一遍；有手勢被系統取消就回 false */
-    private suspend fun playOnce(strokes: List<MacroStroke>): Boolean {
+    /**
+     * 跑一遍。手一碰螢幕，系統就會取消正在送的手勢：
+     * 設定成「停下來」就整支停；「繼續」就把這一步重送，連續被打斷太多次才停。
+     */
+    private suspend fun playOnce(strokes: List<MacroStroke>) {
         for (stroke in strokes) {
             delay(stroke.delayMs.coerceAtLeast(0))
+            var failures = 0
             while (true) {
                 paused.first { !it }
                 if (dispatch(stroke)) break
                 // 按暫停的那一下也會取消手勢：等點擊事件進來，是暫停就續播時重送這一筆
                 delay(PAUSE_SETTLE_MS)
-                if (!paused.value) return false
+                if (paused.value) continue
+                check(!AppSettings.macroStopOnTouch) { "碰到螢幕，操作已停止" }
+                check(++failures < MAX_FAILURES) { "操作一直被打斷，已停止" }
+                delay(FIRST_DELAY_MS)
             }
         }
-        return true
     }
 
     private suspend fun dispatch(stroke: MacroStroke): Boolean = suspendCancellableCoroutine { cont ->

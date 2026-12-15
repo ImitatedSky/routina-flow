@@ -213,6 +213,12 @@ fun SettingsScreen(
                     AppSettings.bubbleOpacity
                 ) { AppSettings.setBubbleOpacity(context, it) }
                 RowDivider()
+                BubbleChoiceRow(
+                    "操作執行中碰到螢幕",
+                    listOf(false to "繼續", true to "停下來"),
+                    AppSettings.macroStopOnTouch
+                ) { AppSettings.setMacroStopOnTouch(context, it) }
+                RowDivider()
                 InfoRow(
                     title = "怎麼錄製？",
                     body = "Dot →「錄製」，照平常點、滑手機，按「完成」或音量下鍵結束，取個名字就存好了。" +
