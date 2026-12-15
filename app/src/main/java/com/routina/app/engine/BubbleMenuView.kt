@@ -182,6 +182,8 @@ class BubbleMenuView(
     }
 
     private val wheel = items.size > visible
+    // 正中間是第幾個位置
+    private val middle = (min(items.size, visible) - 1) / 2f
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     // 弧線上相鄰兩顆的距離：手指滑這麼遠，轉盤就轉一格
     private val itemGap = if (bars) rowH else ringR * Math.toRadians(STEP_DEGREES.toDouble()).toFloat()
@@ -216,11 +218,11 @@ class BubbleMenuView(
         // 扇形朝螢幕內側開；Dot 太靠上下時把扇形的圓心往中間挪，選項才不會跑出螢幕
         val onRight = anchorX > w / 2f
         val centerY = if (h > 2 * (ringR + edge)) anchorY.coerceIn(ringR + edge, h - ringR - edge) else h / 2f
-        val middle = (min(items.size, visible) - 1) / 2f
         return items.indices.mapNotNull { i ->
             // 離扇形正中間幾格；轉盤時繞一圈接回來
             val offset = wheelOffset(i - scroll - middle, if (wheel) items.size else 0)
-            val size = wheelSize(offset, middle)
+            // 不是轉盤時全部都在畫面上，拉動也不縮小
+            val size = if (wheel) wheelSize(offset, middle) else 1f
             if (size <= 0f) return@mapNotNull null
             if (bars) {
                 // 一條一條上下疊，左右位置畫的時候才算（見 barBounds）
@@ -248,10 +250,17 @@ class BubbleMenuView(
                 invalidate()
             }
             MotionEvent.ACTION_MOVE -> {
-                if (wheel && !dragging && abs(event.y - downY) > touchSlop) dragging = true
+                if (!dragging && abs(event.y - downY) > touchSlop) dragging = true
                 if (dragging) {
                     pressed = -1
-                    scroll = downScroll - (event.y - downY) / itemGap
+                    val moved = -(event.y - downY) / itemGap
+                    scroll = when {
+                        wheel -> downScroll + moved
+                        // 文字條不夠多、不循環時，還是可以把最遠的那條拉到正中間
+                        bars -> (downScroll + moved).coerceIn(-middle, middle)
+                        // 圓球排在弧線上拉不遠，跟著手指動一點，放開彈回去
+                        else -> (moved * 0.3f).coerceIn(-0.5f, 0.5f)
+                    }
                 } else {
                     pressed = hit(event)
                 }
@@ -277,9 +286,16 @@ class BubbleMenuView(
             }
         }?.index ?: -1
 
+    private fun snapTarget(): Float = when {
+        wheel -> Math.round(scroll).toFloat()
+        // 停在「某一條剛好在正中間」的位置
+        bars -> Math.round(scroll + middle) - middle
+        else -> 0f
+    }
+
     /** 放開後轉到最近的整格 */
     private fun snapToItem() {
-        snap = ValueAnimator.ofFloat(scroll, Math.round(scroll).toFloat()).apply {
+        snap = ValueAnimator.ofFloat(scroll, snapTarget()).apply {
             duration = 150
             addUpdateListener {
                 scroll = it.animatedValue as Float

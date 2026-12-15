@@ -11,6 +11,8 @@ import android.service.quicksettings.TileService
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.ui.graphics.asImageBitmap
 import com.routina.app.data.AppSettings
 import com.routina.app.data.RoutineImages
@@ -986,10 +988,21 @@ fun EditScreen(
                         onSelect = { draft = draft.copy(color = it) }
                     )
                     // 有圖片時圖片蓋過顏色
-                    Row {
-                        TextButton(onClick = { pickBlockImage.launch("image/*") }) { Text("選圖片") }
+                    Row(
+                        modifier = Modifier.padding(top = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        androidx.compose.material3.FilledTonalButton(onClick = { pickBlockImage.launch("image/*") }) {
+                            Icon(Icons.Filled.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("選圖片")
+                        }
                         if (RoutineImages.get(draft.id) != null) {
-                            TextButton(onClick = { RoutineImages.remove(context, draft.id) }) { Text("移除圖片") }
+                            androidx.compose.material3.OutlinedButton(onClick = { RoutineImages.remove(context, draft.id) }) {
+                                Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("移除")
+                            }
                         }
                     }
                 }
