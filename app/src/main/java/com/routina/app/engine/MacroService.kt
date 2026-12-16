@@ -95,6 +95,8 @@ class MacroService : AccessibilityService() {
 
     private var playJob: Job? = null
     private val paused = MutableStateFlow(false)
+    // 手指正按著控制條拖：這時送手勢會把拖曳取消掉，先等放開
+    private val draggingPill = MutableStateFlow(false)
     private var stoppedByUser = false
     private var stoppedByTouch = false
     // 這個時間點之前螢幕上的觸碰是我們自己重播的手勢（或還在倒數），不算使用者碰螢幕
@@ -712,6 +714,7 @@ class MacroService : AccessibilityService() {
             stoppedByTouch = false
             ownTouchUntil = Long.MAX_VALUE
             paused.value = false
+            draggingPill.value = false
             progress = ""
             val job = launch { playRounds(strokes, run, countdown) }
             playJob = job
@@ -779,10 +782,11 @@ class MacroService : AccessibilityService() {
             var failures = 0
             while (true) {
                 paused.first { !it }
+                draggingPill.first { !it }
                 if (dispatch(stroke)) break
-                // 按暫停的那一下也會取消手勢：等點擊事件進來，是暫停就續播時重送這一筆
+                // 按暫停或拖控制條的那一下也會取消手勢：等觸控事件進來，是的話之後重送這一筆
                 delay(PAUSE_SETTLE_MS)
-                if (paused.value) continue
+                if (paused.value || draggingPill.value) continue
                 check(!AppSettings.macroStopOnTouch) { "碰到螢幕，操作已停止" }
                 check(++failures < MAX_FAILURES) { "操作一直被打斷，已停止" }
                 delay(FIRST_DELAY_MS)
@@ -840,9 +844,17 @@ class MacroService : AccessibilityService() {
         }
     }
 
+    /** 只放一個符號的圓形按鈕 */
+    private fun signButton(sign: String, color: Int, onClick: () -> Unit) =
+        pillButton(sign, color, onDown = true, onClick = onClick).apply {
+            setPadding(0, 0, 0, 0)
+            layoutParams.width = dp(36)
+            layoutParams.height = dp(36)
+        }
+
     /** 按住 [handle] 拖：[onStart] 在按下時呼叫，[onMove] 拿到從按下算起的位移 */
     @SuppressLint("ClickableViewAccessibility")
-    private fun dragBy(handle: View, onStart: () -> Unit, onMove: (Float, Float) -> Unit) {
+    private fun dragBy(handle: View, onStart: () -> Unit, onEnd: () -> Unit = {}, onMove: (Float, Float) -> Unit) {
         var downX = 0f
         var downY = 0f
         handle.setOnTouchListener { _, e ->
@@ -852,6 +864,7 @@ class MacroService : AccessibilityService() {
                     onStart()
                 }
                 MotionEvent.ACTION_MOVE -> onMove(e.rawX - downX, e.rawY - downY)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> onEnd()
             }
             true
         }
@@ -861,11 +874,11 @@ class MacroService : AccessibilityService() {
         val status = TextView(this)
         // 手指一碰到螢幕，重播中的手勢就被系統取消了；等放開才暫停的話，
         // 按久一點會被當成「碰到螢幕」而整個停掉，所以這兩顆按下去就動作
-        val pause = pillButton("暫停", MacroUi.SLATE_LIGHT, onDown = true) {
+        val pause = signButton(PAUSE_SIGN, MacroUi.SLATE_LIGHT) {
             paused.value = !paused.value
             updatePill()
         }
-        val view = controlPill(status, pause, pillButton("停止", MacroUi.TERRA, onDown = true) { stopPlay() })
+        val view = controlPill(status, pause, signButton("■", MacroUi.TERRA) { stopPlay() }.apply { contentDescription = "停止" })
         val params = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.TOP or (if (bubbleOnRight()) Gravity.END else Gravity.START)
             y = bubbleY()
@@ -890,7 +903,8 @@ class MacroService : AccessibilityService() {
             view.getLocationOnScreen(at)
             params.gravity = Gravity.TOP or Gravity.START
             startX = at[0]; startY = at[1]
-        }) { dx, dy ->
+            draggingPill.value = true
+        }, onEnd = { draggingPill.value = false }) { dx, dy ->
             val (width, height) = screenSize()
             params.x = (startX + dx.toInt()).coerceIn(0, (width - view.width).coerceAtLeast(0))
             params.y = (startY + dy.toInt()).coerceIn(0, (height - view.height).coerceAtLeast(0))
@@ -910,7 +924,10 @@ class MacroService : AccessibilityService() {
             progress.isEmpty() -> "執行中"
             else -> progress
         }
-        pauseButton?.text = if (paused.value) "繼續" else "暫停"
+        pauseButton?.text = if (paused.value) "▶" else PAUSE_SIGN
+        pauseButton?.contentDescription = if (paused.value) "繼續" else "暫停"
+        (pauseButton?.background as? GradientDrawable)
+            ?.setColor(if (paused.value) MacroUi.SAGE else MacroUi.SLATE_LIGHT)
     }
 
     /** 螢幕上方的一行提示，幾秒後自己消失；不吃觸控，不會擋到操作 */
@@ -1017,6 +1034,7 @@ class MacroService : AccessibilityService() {
         private const val COUNTDOWN_STEP_MS = 600L
         private const val PAUSE_SETTLE_MS = 200L
         private const val OWN_TOUCH_SETTLE_MS = 150L
+        private const val PAUSE_SIGN = "❚❚"
         private const val MAX_FAILURES = 5
 
         /** 只有一個「重播操作」動作的程序才算錄製的操作 */
