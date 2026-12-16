@@ -96,6 +96,9 @@ class MacroService : AccessibilityService() {
     private var playJob: Job? = null
     private val paused = MutableStateFlow(false)
     private var stoppedByUser = false
+    private var stoppedByTouch = false
+    // 這個時間點之前螢幕上的觸碰是我們自己重播的手勢（或還在倒數），不算使用者碰螢幕
+    private var ownTouchUntil = 0L
     private var progress = ""
     private var lastSize = 0 to 0
 
@@ -706,6 +709,8 @@ class MacroService : AccessibilityService() {
             val strokes = fitted.map { it.atSpeed(run.speed) }
 
             stoppedByUser = false
+            stoppedByTouch = false
+            ownTouchUntil = Long.MAX_VALUE
             paused.value = false
             progress = ""
             val job = launch { playRounds(strokes, run, countdown) }
@@ -728,6 +733,7 @@ class MacroService : AccessibilityService() {
                     refreshBubble()
                 }
             }
+            check(!stoppedByTouch) { "碰到螢幕，操作已停止" }
             if (stoppedByUser) throw MacroStopped()
         }
     }
@@ -747,6 +753,7 @@ class MacroService : AccessibilityService() {
             removeView(this.countdown)
             this.countdown = null
         }
+        ownTouchUntil = 0
         val loop = run.times != 1
         var done = 0
         while (run.times == 0 || done < run.times) {
@@ -784,15 +791,17 @@ class MacroService : AccessibilityService() {
     }
 
     private suspend fun dispatch(stroke: MacroStroke): Boolean = suspendCancellableCoroutine { cont ->
+        // 自己送的手勢也會被當成「螢幕被碰了」，送的期間和剛送完的一小段時間不算
+        ownTouchUntil = Long.MAX_VALUE
+        val finish = { ok: Boolean ->
+            ownTouchUntil = SystemClock.uptimeMillis() + OWN_TOUCH_SETTLE_MS
+            if (cont.isActive) cont.resume(ok)
+        }
         val sent = dispatchGesture(buildGesture(stroke), object : GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) {
-                if (cont.isActive) cont.resume(true)
-            }
-            override fun onCancelled(gestureDescription: GestureDescription?) {
-                if (cont.isActive) cont.resume(false)
-            }
+            override fun onCompleted(gestureDescription: GestureDescription?) = finish(true)
+            override fun onCancelled(gestureDescription: GestureDescription?) = finish(false)
         }, null)
-        if (!sent && cont.isActive) cont.resume(false)
+        if (!sent) finish(false)
     }
 
     // ---------- 控制條與倒數 ----------
@@ -860,6 +869,18 @@ class MacroService : AccessibilityService() {
         val params = overlayParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.TOP or (if (bubbleOnRight()) Gravity.END else Gravity.START)
             y = bubbleY()
+            // 控制條以外的地方被碰到時也通知一聲（ACTION_OUTSIDE）
+            flags = flags or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        }
+        // 「碰到螢幕就停」：兩筆手勢中間的等待時間碰螢幕，系統不會取消任何東西，只能靠這裡發現
+        view.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_OUTSIDE && AppSettings.macroStopOnTouch &&
+                !paused.value && SystemClock.uptimeMillis() > ownTouchUntil
+            ) {
+                stoppedByTouch = true
+                playJob?.cancel()
+            }
+            false
         }
         var startX = 0
         var startY = 0
@@ -995,6 +1016,7 @@ class MacroService : AccessibilityService() {
         private const val PASS_THROUGH_DELAY_MS = 40L
         private const val COUNTDOWN_STEP_MS = 600L
         private const val PAUSE_SETTLE_MS = 200L
+        private const val OWN_TOUCH_SETTLE_MS = 150L
         private const val MAX_FAILURES = 5
 
         /** 只有一個「重播操作」動作的程序才算錄製的操作 */
